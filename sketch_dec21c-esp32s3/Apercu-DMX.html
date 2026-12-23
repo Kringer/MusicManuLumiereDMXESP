@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aperçu · Poultries DMX</title>
+<style>
+:root{color-scheme:dark;--line:#283b4b;--mint:#6af2cb;--dim:#aebfcc}
+*{box-sizing:border-box}
+body{margin:0;background:#080f17;color:#f1f6fc;font:15px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1060px,95%);margin:auto;padding-bottom:26px}
+header,.row,.stats,form,footer,.title,h1,.device{display:flex;align-items:center;gap:12px;justify-content:space-between}
+header{padding:21px 0;border-bottom:1px solid var(--line)}
+h1,h2,h3{margin:0;letter-spacing:-.04em}
+h1{font-size:clamp(16px,3.3vw,32px);font-weight:850;gap:.32em}
+h1 svg{height:1.12em;margin-right:.24em;padding-right:.54em;border-right:1px solid #536674}
+h1 span,a{color:var(--mint)}
+#link{color:#ffcb72;font-weight:650;font-size:clamp(11px,1.9vw,16px)}
+#link.live{color:#80ef9b}
+.stats{padding:17px 0;gap:0}
+.stats div{padding:0 3%;flex:auto;border-left:1px solid var(--line);display:flex;flex-wrap:wrap;gap:3px 9px;align-items:baseline;color:var(--dim);font-size:14px}
+.stats div:first-child{padding-left:0;border:0}
+.stats div:last-child{padding-right:0}
+b{color:#fff;font-size:1.15em}
+.row,form,footer,.device{flex-wrap:wrap}
+.notice{border:1px solid #715932;background:#261f15;color:#ffce78;border-radius:9px;padding:12px 15px;gap:5px 16px}
+.notice.active{background:#0d2627;border-color:#23554e;color:#89efd4}
+#source:empty,#warning:empty{display:none}
+#source{font-size:13px;margin:6px 0 0}
+.title{margin:24px 0 14px}
+h2{font-size:clamp(24px,3.5vw,32px)}
+section{margin-bottom:20px}
+.device,form{padding:12px 16px;background:#132331;border:1px solid var(--line);border-radius:10px}
+h3{font-size:clamp(15px,2.1vw,20px);padding-left:12px;border-left:3px solid var(--mint);letter-spacing:-.02em}
+.device small{margin-left:auto;color:#d4e0ea}
+button,input,select{background:#0b1520;border:1px solid #405566;color:inherit;border-radius:8px;padding:9px 13px;font:inherit}
+button,summary{cursor:pointer}button:hover{border-color:var(--mint)}
+.primary{background:var(--mint);color:#08241c;font-weight:750;border-color:transparent}
+.remove{padding:4px 9px;color:var(--dim);font-size:13px;background:transparent}
+.stage{position:relative;isolation:isolate;overflow:hidden;display:flex;justify-content:center;margin:10px 0;background:linear-gradient(#05080c,#0b1017 72%,#151c25 76%,#090f16 96%);border-radius:10px;border:1px solid #263442}
+.rig{position:absolute;top:3%;width:100%;height:13%;z-index:-1}
+.spot{position:relative;flex:0 0 16.66666%;text-align:center;height:clamp(182px,36vw,385px);font-size:clamp(10px,1.8vw,18px)}
+.lamp{position:absolute;width:100%;height:23%;top:6%;left:0;z-index:2}
+.light{position:absolute;inset:0;mix-blend-mode:screen;opacity:0}
+.cone{position:absolute;top:24%;height:55%;left:-20%;width:140%;filter:blur(clamp(3px,.85vw,10px))}
+.cone:before{content:"";display:block;width:100%;height:100%;clip-path:polygon(45% 0,55% 0,98% 100%,2% 100%);background:linear-gradient(90deg,transparent,currentColor 48%,currentColor 52%,transparent);mask-image:linear-gradient(black,#0005);-webkit-mask-image:linear-gradient(black,#0005)}
+.pool{position:absolute;top:68%;height:18%;left:-15%;width:130%;background:radial-gradient(ellipse,currentColor 4%,transparent 69%)}
+.pool:after{content:"";position:absolute;inset:29% 26%;background:radial-gradient(ellipse,#fff8,transparent 70%)}
+.spot span{position:absolute;inset:auto 0 3%;line-height:1.3;color:#afbfcb}
+.spot strong{display:block;color:white}
+.single .spot{flex-basis:min(40%,170px);height:255px}
+table{width:100%;table-layout:fixed;border-spacing:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;text-align:center;font-size:clamp(11px,1.7vw,16px)}
+th,td{padding:7px 0;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+tr:last-child>*{border-bottom:0}tr>*:last-child{border-right:0}
+thead,tbody tr:nth-child(even){background:#101b27}thead th{font-weight:600;color:#d8e4ed}
+tbody th:before,#led{content:"";display:inline-block;width:.68em;height:.68em;border-radius:50%;background:var(--dot);margin-right:.45em}
+#led{background:#475769}#led.on{background:#ffad43;box-shadow:0 0 10px #fa9326}
+form{justify-content:start;align-items:end}form[hidden]{display:none}
+label{color:var(--dim);font-size:13px}label:first-child{flex:auto}
+label>*{display:block;margin-top:5px;font-size:16px;width:100%}input{width:88px}
+#warning{color:#ffbf78}small,footer,details{font-size:14px;color:var(--dim)}
+details,.info,footer{padding:15px 0;border-top:1px solid var(--line)}
+summary{font-weight:650;color:white}#raw{display:block;white-space:pre;overflow:auto;max-height:300px}
+@media(max-width:680px){
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px 0}.stats div{padding:0 8px;flex-direction:column;font-size:13px}.stats div:nth-child(odd){border:0;padding:0}
+.device{padding:10px;gap:8px}.device small{order:3;width:100%}small,footer{font-size:12px}
+header,.title{gap:4px}header{padding:14px 0}.notice{font-size:13px;padding:9px}
+.primary{padding:8px 11px}form{padding:10px}label:first-child{flex-basis:100%}
+}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="steel" x2="0" y2="1"><stop stop-color="#303843"/><stop offset=".3" stop-color="#939ca3"/><stop offset=".55" stop-color="#414652"/><stop offset="1" stop-color="#090b10"/></linearGradient>
+<linearGradient id="shell"><stop stop-color="#05070b"/><stop offset=".22" stop-color="#3e464e"/><stop offset=".46" stop-color="#171b20"/><stop offset=".86" stop-color="#07080a"/><stop offset="1" stop-color="#454a50"/></linearGradient>
+<pattern id="cross" width="100" height="30" patternUnits="userSpaceOnUse"><path d="M-2 2L50 28 102 2M-2 28L50 2 102 28" stroke="#424955" stroke-width="3" fill="none"/></pattern>
+<symbol id="head" viewBox="0 0 80 90">
+<path d="M24 3V49Q24 54 32 54H48Q56 54 56 49V3" stroke="#07090c" stroke-width="7" fill="none"/>
+<path d="M23 3V49M55 3V49" stroke="#606770" stroke-width="2"/>
+<rect x="18" y="0" width="44" height="12" rx="4" fill="url(#steel)"/>
+<rect x="17" y="28" width="46" height="37" rx="9" fill="url(#shell)" stroke="#404650"/>
+<path d="M20 36H60M20 40H60M20 44H60" stroke="#080b0f" stroke-width="2"/>
+<ellipse cx="40" cy="63" rx="23" ry="15" fill="#06090d" stroke="#444d59" stroke-width="2"/>
+<g fill="currentColor"><ellipse cx="40" cy="64" rx="20" ry="12"/><g fill="#fff" opacity="var(--shine,0)">
+<circle cx="40" cy="64" r="4"/><circle cx="27" cy="64" r="3.6"/><circle cx="53" cy="64" r="3.6"/>
+<circle cx="33" cy="57" r="3.6"/><circle cx="47" cy="57" r="3.6"/><circle cx="33" cy="71" r="3.6"/><circle cx="47" cy="71" r="3.6"/></g></g>
+</symbol></defs></svg>
+<main>
+<header><h1><svg viewBox="0 0 38 32" fill="#6af2cb" aria-hidden="true"><rect y="19" width="5" height="13" rx="2"/><rect x="8" y="10" width="5" height="22" rx="2"/><rect x="16" width="5" height="32" rx="2"/><rect x="24" y="10" width="5" height="22" rx="2"/><rect x="32" y="19" width="5" height="13" rx="2"/></svg>THE POULTRIES <span>/ DMX</span></h1><span id="link" role="status">Connexion…</span></header>
+<div class="stats">
+<div>Appareils Wi-Fi <b id="clients">—</b></div><div>IP prioritaire <b id="ip">—</b></div>
+<div>Art-Net <b id="rate">—</b></div><div>Durée <b id="time">—</b></div></div>
+<div class="notice" id="notice"><div class="row"><strong id="activity">En attente du XIAO</strong><span id="count"></span></div><div id="source"></div></div>
+<div class="title"><h2>Projecteurs</h2><button class="primary" id="toggle" aria-expanded="false" aria-controls="add">+ Ajouter</button></div>
+<form id="add" hidden>
+<label>Profil<select id="type"><option value="26">Stairville CLB5 · 26 canaux</option><option value="3">PAR RGB · 3 canaux</option><option value="4">PAR RGBW · 4 canaux</option></select></label>
+<label>Adresse<input type="number" id="addr" min="1" max="512" value="27" required></label>
+<button class="primary" type="submit">Valider</button>
+<small>Profils enregistrés dans ce navigateur uniquement. Aucun ordre envoyé aux projecteurs.</small></form>
+<p id="warning" role="alert"></p>
+<div id="fixtures"></div>
+<div class="row info"><small><i id="led"></i><span id="mode">LED</span></small><small>Aperçu DMX · Stroboscope sans flash</small><small id="usb"></small></div>
+<details id="channels"><summary>512 canaux DMX</summary><code id="raw"></code></details>
+<footer><span id="version"></span><a hidden>Données JSON</a></footer>
+</main>
+
+<script>
+const el=id=>document.getElementById(id), pad=(x,n=2)=>String(x).padStart(n,'0');
+let list=[], data=null, views=[];
+function valid(a,w){
+ return Number.isInteger(a)&&[3,4,26].includes(w)&&a>=1&&a+w<=513&&!list.some(([b,v])=>a<b+v&&b<a+w);
+}
+try{
+ const saved=JSON.parse(localStorage.getItem('poultries.demo')||'null');
+ if(!Array.isArray(saved))throw Error();
+ for(const [a,w] of saved)if(valid(a,w))list.push([a,w]);
+}catch{list=[[1,26]]}
+function layout(save){
+ list.sort((a,b)=>a[0]-b[0]);el('warning').textContent='';
+ if(save)try{localStorage.setItem('poultries.demo',JSON.stringify(list))}catch{el('warning').textContent='Profils conservés pour cette session uniquement.'}
+ el('fixtures').replaceChildren();views=[];
+ list.forEach(([a,w],idx)=>{
+  const bar=w===26, box=document.createElement('section');
+  const n=bar?6:1, channels=w===3?'RGB':'RGBW';
+  box.innerHTML='<div class="device"><h3>'+(bar?'Stairville CLB5':w===3?'PAR RGB':'PAR RGBW')+' · '+pad(a,3)+' – '+pad(a+w-1,3)+'</h3><small></small><button class="remove">Retirer</button></div><div class="stage'+(bar?'':' single')+'"><svg class="rig" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="30" fill="url(#cross)"/><rect width="1000" height="6" fill="url(#steel)"/><rect y="27" width="1000" height="8" fill="url(#steel)"/></svg></div>';
+  box.querySelector('button').onclick=()=>{list.splice(idx,1);layout(true)};
+  const stage=box.querySelector('.stage'),cells=[], table=document.createElement('table');
+  table.innerHTML='<thead><tr><th>DMX</th>'+Array.from({length:n},(_,i)=>'<th>Spot '+(i+1)+'</th>').join('')+'</tr></thead><tbody></tbody>';
+  const rows=Array.from(channels,(ch,i)=>{
+   const row=table.tBodies[0].insertRow();
+   row.innerHTML='<th scope="row" style="--dot:'+['#ff5555','#50ed84','#4a90ff','#fff'][i]+'">'+ch+'</th>';
+   return row;
+  });
+  for(let k=0;k<n;k++){
+   const j=bar?a+4*k:a-1,c=document.createElement('div');c.className='spot';
+   c.innerHTML='<svg class="lamp" viewBox="0 0 80 90" style="color:#202631" aria-hidden="true"><use href="#head" width="80" height="90"/></svg><div class="light"><div class="cone"></div><div class="pool"></div></div><span><strong>Spot '+(k+1)+'</strong>'+pad(j+1,3)+'</span>';
+   stage.append(c);
+   cells.push([j,c.firstElementChild,c.querySelector('.light'),rows.map(row=>{const cell=row.insertCell();cell.textContent='—';return cell})]);
+  }
+  box.append(table);
+
+  el('fixtures').append(box);views.push({a,w,cells,label:box.querySelector('small')});
+ });
+ const next=list.reduce((n,[a,w])=>Math.max(n,a+w),1);
+ el('addr').value=next>512?1:next;paint();
+}
+el('toggle').onclick=()=>{
+ const form=el('add');form.hidden=!form.hidden;
+ el('toggle').setAttribute('aria-expanded',String(!form.hidden));
+ el('toggle').textContent=form.hidden?'+ Ajouter':'Fermer';
+ if(form.hidden)el('warning').textContent='';
+};
+el('add').onsubmit=e=>{
+ e.preventDefault();const a=Number(el('addr').value),w=Number(el('type').value);
+ if(!valid(a,w)){el('warning').textContent='Canaux déjà utilisés ou au-delà du canal 512.';return}
+ list.push([a,w]);el('toggle').click();layout(true);
+};
+function paint(){
+ if(!data)return;
+ for(const {a,w,cells,label} of views){
+  const m=w===26?data[a-1]/255:1;
+  if(w===26)label.textContent='Intensité '+Math.round(m*100)+' % · Stroboscope '+data[a+24]+'/255';
+  for(const [j,lamp,light,values] of cells){
+   const r=data[j],g=data[j+1],b=data[j+2],white=w===3?0:data[j+3];
+   const rgb=[r+white,g+white*(w===26?.84:1),b+white*(w===26?.62:1)].map(x=>Math.min(x,255));
+   const peak=Math.max(...rgb),power=peak*m/255;
+   light.style.color='rgb('+rgb.map(x=>Math.round(x*255/(peak||1))).join(',')+')';
+   light.style.opacity=power;
+   lamp.style.color='rgb('+rgb.map(x=>Math.round(15+x*m*.94)).join(',')+')';
+   lamp.style.setProperty('--shine',power*.88);
+   values.forEach((v,i)=>{if(v.textContent!==String(data[j+i]))v.textContent=data[j+i]});
+  }
+ }
+
+ if(el('channels').open)el('raw').textContent=Array.from({length:64},(_,i)=>pad(i*8+1,3)+' │ '+data.slice(i*8,i*8+8).map(x=>pad(x,3)).join('  ')).join('\n');
+}
+el('channels').ontoggle=paint;
+function render(s){
+ if(!/^[a-f0-9]{1024}$/i.test(s.dmx))throw Error();
+ data=s.dmx.match(/../g).map(x=>parseInt(x,16));
+ el('link').className=s.wifi?'live':'';el('link').textContent=s.wifi?'● Démo locale':'Wi-Fi indisponible';
+ el('clients').textContent=s.clients;el('ip').textContent=s.priorityIp||'Aucune';
+ el('rate').textContent=s.fps.toFixed(1)+' tr/s';
+ const t=s.uptimeSeconds;
+ el('time').textContent=[Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(x=>pad(x)).join(':');
+ el('notice').classList.toggle('active',s.udp&&s.packets>0&&s.ageMs<2000);
+ el('activity').textContent=!s.udp?'Erreur UDP':!s.packets?'En attente de trames':s.ageMs<2000?'Art-Net en réception':'Dernière trame il y a '+Math.floor(s.ageMs/1000)+' s';
+ el('count').textContent='Univers '+s.universe+' · '+s.packets.toLocaleString('fr')+' trames';
+ el('source').textContent=s.sources.map(c=>c.ip+' · '+c.length+' canaux').join('   /   ')||'Aucune source active';
+ el('led').className=s.led?'on':'';
+ el('mode').textContent='LED · '+(!s.wifi||!s.udp?'erreur':s.flash?'commande reçue':s.clients?'fixe':'attente');
+ el('usb').textContent='Série '+(s.serial?'active':'en veille');
+ el('version').textContent=s.name+' · v'+s.version+' · '+(s.dmxOutput?'Sortie DMX active':'Sortie filaire inactive');
+ paint();
+}
+async function refresh(){
+ if(document.hidden)return setTimeout(refresh,1000);
+ const control=new AbortController(),timeout=setTimeout(()=>control.abort(),2500);
+ try{
+  const res=await fetch('/status?live=1',{cache:'no-store',signal:control.signal});
+  if(!res.ok)throw Error();render(await res.json());
+ }catch{
+  el('notice').classList.remove('active');el('link').className='';el('link').textContent='Hors ligne · valeurs figées';
+  el('activity').textContent='Connexion au XIAO interrompue';el('rate').textContent='—';
+ }finally{clearTimeout(timeout);setTimeout(refresh,el('link').className?250:1200)}
+}
+layout(false);render({"wifi":true,"udp":true,"clients":1,"priorityIp":"192.168.4.2","packets":4281,"universe":0,"fps":40,"ageMs":30,"uptimeSeconds":926,"sources":[{"ip":"192.168.4.2","length":512}],"led":true,"name":"Poultries-DMX-01","version":"1.6.0","dmx":"ff00ff0000ff00ff00ffff00800000ff00ff80000000ff000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"});
+</script></body></html>

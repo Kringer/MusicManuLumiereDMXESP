@@ -1,0 +1,9 @@
+wifi_local.h
+.codex-attachments/
+*.bak
+*.bin
+*.elf
+*.map
+build/
+.DS_Store
+Thumbs.db
