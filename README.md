@@ -1,6 +1,6 @@
 # The Poultries DMX
 
-Contrôleurs Wi-Fi Art-Net pour éclairage DMX. Le projet actif est [celui du XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino). Les dossiers sketch_dec21a et sketch_dec21b contiennent les versions ESP8266.
+Contrôleurs Wi-Fi Art-Net pour éclairage DMX. La version [LilyGo TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) est indépendante de [celle du XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino). Les dossiers sketch_dec21a et sketch_dec21b contiennent les versions ESP8266.
 
 ## Installation Arduino
 
@@ -15,7 +15,20 @@ Contrôleurs Wi-Fi Art-Net pour éclairage DMX. Le projet actif est [celui du XI
 - Sortie DMX512 sur D6 (GPIO 43) vers DI du MAX485, 40 trames/s ciblées. Validation électrique sur projecteurs à réaliser.
 - [Aperçu HTML](sketch_dec21c-esp32s3/Apercu-DMX.html) à ouvrir localement pour voir une simulation.
 
+## LilyGo TTGO T-Display V1.1 · version 1.8.0
+
+- Sketch autonome dans TTGO_T_Display. Suivre les étapes Wi-Fi ci-dessus dans ce dossier. Le réseau utilise le même nom que le XIAO. Pour utiliser les deux boîtiers ensemble, donner un SSID distinct à chacun.
+- Choisir **LilyGo T-Display** (ESP32 classique, écran ST7789 135 × 240, hors S3) avec Espressif 3.3.12. Installer Adafruit ST7735 and ST7789 Library 1.12.0, Adafruit GFX Library 2.0.1 et Adafruit BusIO 1.17.4.
+- Sortie DMX UART1 sur **GPIO 27** vers DI du MAX485. Relier les masses, alimenter le MAX485 en 5 V, mettre DE et /RE au niveau haut et laisser RO déconnecté. Le moniteur série UART0 à 115200 bauds reste activé car le pont USB ne signale pas son ouverture.
+- Écran principal avec IP du point d’accès, nombre de clients entre parenthèses, IP prioritaire, cadences de réception et émission, compteur d’erreurs et durée en secondes. Le point orange reprend le témoin d’activité.
+- Appuyer sur le bouton GPIO 35 pour alterner avec l’aperçu fixe de la CLB5 en 001 et des PAR RGB en 027 et 030. Les profils web restent propres au navigateur. Les deux vues affichent des valeurs calculées, sans retour des projecteurs.
+- Validation de l’écran, du bouton et du signal DMX sur matériel à effectuer.
+
 ## Historique des versions
+
+### 1.8.0 — LilyGo TTGO T-Display
+
+Nouvelle variante dérivée du XIAO 1.7.0 avec écran de diagnostic, aperçu des huit spots et sortie DMX sur GPIO 27. Le sketch XIAO conserve sa version.
 
 ### 1.7.0 — XIAO ESP32-S3
 
