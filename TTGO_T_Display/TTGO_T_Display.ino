@@ -5,6 +5,7 @@
 #include <atomic>
 
 #include <SPI.h>
+#include <Preferences.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
 #if !defined(ARDUINO_LILYGO_T_DISPLAY)
@@ -20,7 +21,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-TTGO";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.8.0";
+const char* firmwareVersion = "1.9.0";
 
 
 const uint16_t ARTNET_PORT = 6454;
@@ -44,6 +45,7 @@ uint8_t dmxData[512] = {0};
 
 // Un seul univers. Les sources ArtDmx sont distinctes des stations Wi-Fi.
 constexpr uint32_t SOURCE_TIMEOUT_MS = 15000;
+struct DotLayout; // Type utilise par les prototypes generes par Arduino
 struct DmxSource {
     IPAddress ip;
     uint32_t lastSeen;
@@ -383,6 +385,7 @@ header,.title{gap:4px}header{padding:14px 0}.notice{font-size:13px;padding:9px}
 <small>Profils enregistrés dans ce navigateur uniquement. Aucun ordre envoyé aux projecteurs.</small></form>
 <p id="warning" role="alert"></p>
 <div id="fixtures"></div>
+<div class="row"><button id="sync">Afficher sur le TTGO</button><small id="result" role="status">8 premières pastilles par adresse DMX</small></div>
 <div class="row info"><small><i id="led"></i><span id="mode">LED</span></small><small>Aperçu DMX · Stroboscope sans flash</small><small id="usb"></small></div>
 <details id="channels"><summary>512 canaux DMX</summary><code id="raw"></code></details>
 <footer><span id="version"></span><a href="/status">Données JSON</a></footer>
@@ -401,6 +404,7 @@ try{
 }catch{list=[[1,26]]}
 function layout(save){
  list.sort((a,b)=>a[0]-b[0]);el('warning').textContent='';
+ if(save)el('result').textContent='Profils modifiés · synchronisation manuelle';
  if(save)try{localStorage.setItem('poultries.profiles',JSON.stringify(list))}catch{el('warning').textContent='Profils conservés pour cette session uniquement.'}
  el('fixtures').replaceChildren();views=[];
  list.forEach(([a,w],idx)=>{
@@ -428,6 +432,17 @@ function layout(save){
  const next=list.reduce((n,[a,w])=>Math.max(n,a+w),1);
  el('addr').value=next>512?1:next;paint();
 }
+el('sync').onclick=async()=>{
+ const profiles=list.slice(0,8).map(pair=>pair.join(':')).join(',')||'none';
+ const count=Math.min(8,list.reduce((n,[a,w])=>n+(w===26?6:1),0));
+ el('sync').disabled=true;
+ try{
+  const res=await fetch('/screen',{method:'POST',headers:{'X-DMX-Screen':'1','Content-Type':'application/x-www-form-urlencoded'},body:'profiles='+encodeURIComponent(profiles)});
+  if(!res.ok)throw Error();
+  el('result').textContent=count+' pastille(s) enregistrée(s) sur le TTGO';
+ }catch{el('result').textContent='Envoi impossible. Vérifier la connexion.'}
+ finally{el('sync').disabled=false}
+};
 el('toggle').onclick=()=>{
  const form=el('add');form.hidden=!form.hidden;
  el('toggle').setAttribute('aria-expanded',String(!form.hidden));
@@ -492,8 +507,76 @@ layout(false);refresh();
 </script></body></html>
 )WEB";
 
+// Profils tries par adresse, sans chevauchement. Un couple adresse/largeur par appareil.
+struct DotProfile { uint16_t address, width; };
+struct DotLayout { DotProfile fixtures[8]; };
+DotLayout dotLayout = {{{1,26},{27,3},{30,3}}};
+
+bool validDots(const DotLayout& layout)
+{
+    int next = 1;
+    for (auto item : layout.fixtures) {
+        if (!item.address && !item.width) continue;
+        if (item.width != 3 && item.width != 4 && item.width != 26) return false;
+        if (item.address < next || item.address + item.width > 513) return false;
+        next = item.address + item.width;
+    }
+    return true;
+}
+
+void loadDots()
+{
+    Preferences prefs;
+    if (!prefs.begin("dmxscreen", true)) return;
+    DotLayout saved = {};
+    if (prefs.getBytesLength("dots") == sizeof(saved) &&
+        prefs.getBytes("dots", &saved, sizeof(saved)) == sizeof(saved) && validDots(saved))
+        dotLayout = saved;
+    prefs.end();
+}
+
+void saveDots()
+{
+    DotLayout layout = {};
+    String input = server.arg("profiles");
+    bool valid = server.hasHeader("X-DMX-Screen") && input.length() <= 60;
+    if (input != "none") {
+        int pos = 0, index = 0;
+        while (valid) {
+            unsigned a, w;
+            int used = 0;
+            if (index >= 8 || sscanf(input.c_str()+pos,"%3u:%2u%n",&a,&w,&used)!=2 || !used || !a || a>512 || w>26) {
+                valid = false;
+                break;
+            }
+            layout.fixtures[index++] = {(uint16_t)a,(uint16_t)w};
+            pos += used;
+            if (pos == input.length()) break;
+            if (input[pos++] != ',') valid = false;
+        }
+    }
+    if (!valid || !validDots(layout)) {
+        server.send(400,"text/plain","Invalid profiles");
+        return;
+    }
+    if (memcmp(&layout,&dotLayout,sizeof(layout))) {
+        Preferences prefs;
+        if (!prefs.begin("dmxscreen",false) ||
+            prefs.putBytes("dots",&layout,sizeof(layout)) != sizeof(layout)) {
+            server.send(500,"text/plain","Storage error");
+            return;
+        }
+        prefs.end();
+        dotLayout = layout;
+    }
+    server.send(200,"text/plain","OK");
+}
+
 void configureHttpServer()
 {
+    const char* headers[] = {"X-DMX-Screen"};
+    server.collectHeaders(headers,1);
+    server.on("/screen", HTTP_POST, saveDots);
     server.on("/", HTTP_GET, []() {
         server.sendHeader("Cache-Control", "no-store");
         server.send_P(200, "text/html; charset=utf-8", dashboard);
@@ -1109,14 +1192,41 @@ void screenRow(int y, const char* text, uint16_t color, int size = 2)
 }
 
 // Apercu local du patch de scene. Ne change jamais les donnees transmises.
-void drawSpot(int x, int w, int channel, int master, bool rgbw)
+uint16_t spotColor(int channel, int master, bool rgbw)
 {
     const uint8_t* v = dmxData + channel - 1;
     int white = rgbw ? v[3] : 0;
     int r = min(255, v[0] + white) * master / 255;
     int g = min(255, v[1] + white * 84 / 100) * master / 255;
     int b = min(255, v[2] + white * 62 / 100) * master / 255;
-    band.fillRoundRect(x+2, 1, w-4, 18, 4, display.color565(r,g,b));
+    return display.color565(r,g,b);
+}
+
+void drawDots()
+{
+    uint16_t dots[8];
+    int count = 0;
+    for (auto item : dotLayout.fixtures) {
+        if (!item.address || count == 8) break;
+        if (item.width == 26) {
+            for (int i=0; i<6 && count<8; ++i)
+                dots[count++] = spotColor(item.address+1+4*i, dmxData[item.address-1], true);
+        } else {
+            dots[count++] = spotColor(item.address,255,item.width==4);
+        }
+    }
+    band.fillScreen(0x0862);
+    for (int i=0; i<count; ++i) {
+        int x = 120 + 15*(2*i-count+1);
+        band.fillCircle(x, 10, 8, dots[i]);
+        band.drawCircle(x, 10, 8, 0x8430);
+    }
+    display.drawRGBBitmap(0,115,band.getBuffer(),240,20);
+}
+
+void drawSpot(int x, int w, int channel, int master, bool rgbw)
+{
+    band.fillRoundRect(x+2, 1, w-4, 18, 4, spotColor(channel,master,rgbw));
     band.drawRoundRect(x+2, 1, w-4, 18, 4, 0x632C);
 }
 
@@ -1148,7 +1258,8 @@ void updateScreen()
         drawSpot(0,120,27,255,false);
         drawSpot(120,120,30,255,false);
         display.drawRGBBitmap(0,84,band.getBuffer(),240,20);
-        snprintf(line,sizeof(line),"Master %u   Strobe %u   35: Etat",dmxData[0],dmxData[25]);
+        snprintf(line,sizeof(line),"M%u S%u  TX27 Err%lu %lus",dmxData[0],dmxData[25],(unsigned long)txErrors.load(),millis()/1000);
+        screenRow(115,line,light,1);
     } else {
         IPAddress ip = WiFi.softAPIP();
         snprintf(line,sizeof(line),"AP %u.%u.%u.%u (%u)",ip[0],ip[1],ip[2],ip[3],WiFi.softAPgetStationNum());
@@ -1162,9 +1273,8 @@ void updateScreen()
         screenRow(66,udpStarted ? line : "Erreur UDP",receiveRate>0 ? mint : amber);
         snprintf(line,sizeof(line),"DMX     %5.1f tr/s",txRate);
         screenRow(88,txStarted ? line : "Erreur UART",txRate>0 ? mint : amber);
-        snprintf(line,sizeof(line),"TX27  Err %lu   %lus   35: Couleurs",(unsigned long)txErrors.load(),millis()/1000);
+        drawDots();
     }
-    screenRow(115,line,light,1);
 }
 
 void setup()
@@ -1174,6 +1284,7 @@ void setup()
     txStarted = startDmx();
 
     beginScreen();
+    loadDots();
     setLed(false);
 
     LOG_USB(println());
