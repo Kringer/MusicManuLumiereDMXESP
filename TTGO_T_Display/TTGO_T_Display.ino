@@ -1,4 +1,6 @@
 #include <WiFi.h>
+#include <esp_wifi.h>
+#include <esp_wifi_ap_get_sta_list.h>
 #include <WebServer.h>
 #include <WiFiUdp.h>
 #include <driver/uart.h>
@@ -22,7 +24,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-TTGO";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.10.0";
+const char* firmwareVersion = "1.11.0";
 
 
 const uint16_t ARTNET_PORT = 6454;
@@ -874,7 +876,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x08;
+    reply[17] = 0x0B;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;
@@ -1383,25 +1385,99 @@ void drawGrid()
     }
 }
 
+// Lecture locale des associations Wi-Fi, uniquement sur la page 3.
+// Le serveur DHCP peut ne pas encore connaitre l'adresse d'une station.
+void drawClients()
+{
+    wifi_sta_list_t stations = {};
+    wifi_sta_mac_ip_list_t leases = {};
+    const bool ready = wifiStarted && esp_wifi_ap_get_sta_list(&stations) == ESP_OK;
+    const bool haveIPs = ready && stations.num &&
+        esp_wifi_ap_get_sta_list_with_ip(&stations, &leases) == ESP_OK;
+    const uint16_t mint=0x5FF9, light=0xBDF7, amber=0xFDC6;
+    char line[40];
+    snprintf(line,sizeof(line),"CLIENTS WI-FI   %d/4             3/3",stations.num);
+    screenRow(0,ready ? line : "Wi-Fi indisponible              3/3",ready ? mint : amber,1);
+
+    for (int i=0; i<4; ++i) {
+        const int y=22+i*22;
+        if (!ready || i>=stations.num) {
+            screenRow(y,ready && !stations.num && i==0 ? "Aucun appareil" : "",light);
+            continue;
+        }
+        const auto& sta=stations.sta[i];
+        uint32_t address=0;
+        if (haveIPs) {
+            for (int j=0; j<leases.num; ++j) {
+                if (memcmp(sta.mac,leases.sta[j].mac,6)==0) {
+                    address=leases.sta[j].ip.addr;
+                    break;
+                }
+            }
+        }
+        IPAddress ip(address);
+        const char* role="Wi-Fi";
+        uint16_t color=light;
+        if (address) {
+            snprintf(line,sizeof(line),"%u.%u.%u.%u",ip[0],ip[1],ip[2],ip[3]);
+            for (const auto& source : sources) {
+                if (!source.length || source.ip!=ip) continue;
+                bool owner=prioritySource==&source;
+                role=owner ? "Priorite" : "Art-Net";
+                color=owner ? mint : 0x65FF;
+                break;
+            }
+        } else {
+            snprintf(line,sizeof(line),"IP ?   %02X:%02X",sta.mac[4],sta.mac[5]);
+        }
+        band.fillScreen(0x0862);
+        band.setTextSize(strlen(line)<=13 ? 2 : 1);
+        band.setTextColor(ST77XX_WHITE);
+        band.setCursor(3,strlen(line)<=13 ? 2 : 6);
+        band.print(line);
+        band.setTextSize(1);
+        band.setCursor(164,1);
+        band.setTextColor(color);
+        band.print(role);
+        band.setCursor(164,11);
+        band.setTextColor(light);
+        int rssi=sta.rssi;
+        if (rssi<0 && rssi>-127) {
+            band.printf("%d dBm",rssi);
+            int bars=rssi>=-55 ? 4 : rssi>=-67 ? 3 : rssi>=-75 ? 2 : 1;
+            for (int k=0;k<4;k++)
+                band.fillRect(216+k*6,15-4*k,4,4+4*k,k<bars ? (bars<3 ? amber : mint) : 0x2945);
+        } else band.print("-- dBm");
+        display.drawRGBBitmap(0,y,band.getBuffer(),240,20);
+    }
+    snprintf(line,sizeof(line),"Canal %d     GPIO 35 : diagnostic",WiFi.channel());
+    screenRow(115,line,light,1);
+}
+
 void updateScreen()
 {
-    static bool colors = false, previous = false, stable = false;
+    static uint8_t page = 0;
+    static bool previous = false, stable = false, redraw = true;
     static uint32_t lastEdge = 0, lastDraw = 0;
     uint32_t now = millis();
     bool down = digitalRead(PAGE_BUTTON) == LOW;
     if (down != previous) { previous = down; lastEdge = now; }
     if (down != stable && now - lastEdge >= 35) {
         stable = down;
-        if (down) { colors = !colors; display.fillRect(0,20,240,95,0x0862); }
+        if (down) { page = (page+1)%3; redraw = true; }
     }
-    if (!band.getBuffer() || now - lastDraw < 125) return;
+    const uint32_t interval = page==2 ? 1000 : 125;
+    if (!band.getBuffer() || (!redraw && now-lastDraw<interval)) return;
+    if (redraw) display.fillRect(0,20,240,95,0x0862);
+    redraw=false;
     lastDraw = now;
+    if (page==2) { drawClients(); return; }
     const uint16_t mint = 0x5FF9, light = 0xBDF7, amber = 0xFDC6;
     char line[48];
     snprintf(line,sizeof(line),"POULTRIES / DMX   v%s        U%u", firmwareVersion, ARTNET_UNIVERSE);
     screenRow(0,line,mint,1);
     display.fillCircle(228,10,5,ledState ? amber : 0x2945);
-    if (colors) {
+    if (page==1) {
         drawGrid();
         snprintf(line,sizeof(line),"%d spots  TX27 Err%lu %lus",spotCount(),(unsigned long)txErrors.load(),millis()/1000);
         screenRow(115,line,light,1);
