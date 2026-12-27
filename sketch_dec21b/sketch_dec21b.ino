@@ -1,6 +1,9 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <WiFiUdp.h>
+#include <ArduinoJson.h>
+#include <EEPROM.h>
+#include <esp8266_peri.h>
 
 // ======================================================
 // CONFIGURATION
@@ -11,7 +14,8 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-DMX-01";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.1.0";
+const char* firmwareVersion = "1.2.0";
+constexpr uint8_t STATUS_LED_PIN = LED_BUILTIN;
 
 const uint16_t ARTNET_PORT = 6454;
 const uint16_t ARTNET_UNIVERSE = 0;
@@ -32,19 +36,103 @@ WiFiUDP udp;
 uint8_t packetBuffer[600];
 uint8_t dmxData[512] = {0};
 
+// Un seul univers. Les sources ArtDmx sont distinctes des stations Wi-Fi.
+constexpr uint32_t SOURCE_TIMEOUT_MS = 15000;
+struct Patch;
+struct DmxSource {
+    IPAddress ip;
+    uint32_t lastSeen;
+    uint16_t length; // zero = emplacement libre
+    uint8_t values[512];
+};
+DmxSource sources[8] = {};
+DmxSource* prioritySource = nullptr;
+
 unsigned long packetCount = 0;
 unsigned long pollCount = 0;
 unsigned long pollReplyCount = 0;
 unsigned long lastPacketTime = 0;
 unsigned long lastLedUpdate = 0;
 unsigned long lastDiagnosticUpdate = 0;
-unsigned long lastDiscoveryTime = 0;
+constexpr unsigned long FLASH_DURATION_MS = 500;
+constexpr unsigned long FLASH_STEP_MS = 50;
+unsigned long flashStart = 0;
+bool flashing = false;
 
 int previousClients = 0;
 
 bool ledState = false;
 bool wifiStarted = false;
 bool udpStarted = false;
+bool serialReady = false;
+float receiveRate = 0;
+
+// UART1 TX sur GPIO2, partage avec la LED de certaines cartes.
+// Approvisionner la FIFO par petits blocs sans attendre 513 octets dans loop().
+uint32_t txFrames=0, txErrors=0;
+float txRate=0;
+bool txStarted=false;
+#define LOG_USB(call) do { if (serialReady) Serial.call; } while (0)
+
+bool startDmx()
+{
+    Serial1.begin(250000, SERIAL_8N2);
+    return Serial1.baudRate()==250000;
+}
+
+void serviceDmx()
+{
+    static uint8_t frame[513]={};
+    static size_t sent=sizeof(frame);
+    static uint32_t started=0;
+    static bool busy=false;
+    if (!txStarted) return;
+    if (busy && sent==sizeof(frame)) {
+        if ((U1S >> USTXC) & 0xff) return;
+        // La FIFO vide peut encore laisser un caractere dans le registre TX.
+        delayMicroseconds(48);
+        ++txFrames;
+        busy=false;
+    }
+    if (!busy) {
+        uint32_t now=micros();
+        if (uint32_t(now-started)<25000) return;
+        started=now;
+        memcpy(frame+1,dmxData,sizeof(dmxData));
+        U1C0 |= 1U << UCBRK;
+        delayMicroseconds(120);
+        U1C0 &= ~(1U << UCBRK);
+        delayMicroseconds(16);
+        sent=0;
+        busy=true;
+    }
+    // Une pause reseau excessive invalide la trame. Repartir avec un BREAK.
+    if (uint32_t(micros()-started)>500000) {
+        ++txErrors;
+        busy=false;
+        return;
+    }
+    size_t space=Serial1.availableForWrite();
+    size_t n=min(space,sizeof(frame)-sent);
+    if (n) sent+=Serial1.write(frame+sent,n);
+}
+
+void updateTelemetry()
+{
+    static uint32_t lastSample = 0, lastCount = 0;
+    uint32_t now = millis();
+    uint32_t elapsed = now - lastSample;
+    if (elapsed >= 1000) {
+        static uint32_t previousTx = 0;
+        uint32_t count = txFrames;
+        txRate = uint32_t(count - previousTx) * 1000.0f / elapsed;
+        previousTx = count;
+        receiveRate = uint32_t(packetCount - lastCount) * 1000.0f / elapsed;
+        lastCount = packetCount;
+        lastSample = now;
+    }
+}
+
 
 // ======================================================
 // GESTION DE LA LED
@@ -54,10 +142,8 @@ void setLed(bool enabled)
 {
     ledState = enabled;
 
-    digitalWrite(
-        LED_BUILTIN,
-        enabled ? LOW : HIGH
-    );
+    // Quand la LED est sur TX1, seul le voyant web indique l'activite.
+    if (STATUS_LED_PIN != 2) digitalWrite(STATUS_LED_PIN, enabled ? LOW : HIGH);
 }
 
 void updateLed()
@@ -67,13 +153,9 @@ void updateLed()
     bool clientConnected =
         WiFi.softAPgetStationNum() > 0;
 
-    bool artNetActive =
-        packetCount > 0 &&
-        (now - lastPacketTime < 1000);
-
-    bool discoveryActive =
-        pollCount > 0 &&
-        (now - lastDiscoveryTime < 1000);
+    const unsigned long elapsed = now - flashStart;
+    if (elapsed >= FLASH_DURATION_MS)
+        flashing = false;
 
     unsigned long interval;
 
@@ -81,9 +163,12 @@ void updateLed()
     {
         interval = 50;
     }
-    else if (artNetActive || discoveryActive)
+    else if (flashing)
     {
-        interval = 100;
+        // Cinq impulsions en 500 ms, sans bloquer la reception.
+        setLed((elapsed / FLASH_STEP_MS) % 2 != 0);
+        lastLedUpdate = now;
+        return;
     }
     else if (clientConnected)
     {
@@ -114,15 +199,15 @@ void checkWifiClients()
     if (clients == previousClients)
         return;
 
-    Serial.println();
+    LOG_USB(println());
 
     if (clients > previousClients)
-        Serial.println("[WIFI] Nouveau client connecte");
+        LOG_USB(println("[WIFI] Nouveau client connecte"));
     else
-        Serial.println("[WIFI] Client deconnecte");
+        LOG_USB(println("[WIFI] Client deconnecte"));
 
-    Serial.print("[WIFI] Nombre de clients : ");
-    Serial.println(clients);
+    LOG_USB(print("[WIFI] Nombre de clients : "));
+    LOG_USB(println(clients));
 
     previousClients = clients;
 }
@@ -140,59 +225,450 @@ void printDiagnostics()
 
     lastDiagnosticUpdate = now;
 
-    Serial.print("[STATUS] Uptime : ");
-    Serial.print(now / 1000);
-    Serial.print("s");
+    LOG_USB(print("[STATUS] Uptime : "));
+    LOG_USB(print(now / 1000));
+    LOG_USB(print("s"));
 
-    Serial.print(" | WiFi : ");
-    Serial.print(wifiStarted ? "OK" : "ERROR");
+    LOG_USB(print(" | WiFi : "));
+    LOG_USB(print(wifiStarted ? "OK" : "ERROR"));
 
-    Serial.print(" | Clients : ");
-    Serial.print(WiFi.softAPgetStationNum());
+    LOG_USB(print(" | Clients : "));
+    LOG_USB(print(WiFi.softAPgetStationNum()));
 
-    Serial.print(" | DMX packets : ");
-    Serial.print(packetCount);
+    LOG_USB(print(" | DMX packets : "));
+    LOG_USB(print(packetCount));
 
-    Serial.print(" | Poll : ");
-    Serial.print(pollCount);
+    LOG_USB(print(" | Poll : "));
+    LOG_USB(print(pollCount));
 
-    Serial.print(" | Reply : ");
-    Serial.print(pollReplyCount);
+    LOG_USB(print(" | Reply : "));
+    LOG_USB(print(pollReplyCount));
 
-    Serial.print(" | RAM : ");
-    Serial.print(ESP.getFreeHeap());
+    LOG_USB(print(" | RAM : "));
+    LOG_USB(print(ESP.getFreeHeap()));
 
-    Serial.print(" | ArtNet actif : ");
+    LOG_USB(print(" | ArtNet actif : "));
 
     bool active =
         packetCount > 0 &&
         (now - lastPacketTime < 1000);
 
-    Serial.println(active ? "OUI" : "NON");
+    LOG_USB(println(active ? "OUI" : "NON"));
 }
 
 // ======================================================
 // SERVEUR HTTP
 // ======================================================
 
+const char dashboard[] PROGMEM = R"WEB(
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Poultries DMX · Régie</title>
+<style>
+:root{color-scheme:dark;--line:#283b4b;--mint:#6af2cb;--dim:#aebfcc}
+*{box-sizing:border-box}
+body{margin:0;background:#080f17;color:#f1f6fc;font:15px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1060px,95%);margin:auto;padding-bottom:26px}
+header,.row,.stats,form,footer,.title,h1,.device{display:flex;align-items:center;gap:12px;justify-content:space-between}
+header{padding:21px 0;border-bottom:1px solid var(--line)}
+h1,h2,h3{margin:0;letter-spacing:-.04em}
+h1{font-size:clamp(16px,3.3vw,32px);font-weight:850;gap:.32em}
+h1 svg{height:1.12em;margin-right:.24em;padding-right:.54em;border-right:1px solid #536674}
+h1 span,a{color:var(--mint)}
+#link{color:#ffcb72;font-weight:650;font-size:clamp(11px,1.9vw,16px)}
+#link.live{color:#80ef9b}
+.stats{padding:17px 0;gap:0}
+.stats div{padding:0 3%;flex:auto;border-left:1px solid var(--line);display:flex;flex-wrap:wrap;gap:3px 9px;align-items:baseline;color:var(--dim);font-size:14px}
+.stats div:first-child{padding-left:0;border:0}
+.stats div:last-child{padding-right:0}
+b{color:#fff;font-size:1.15em}
+.row,form,footer,.device{flex-wrap:wrap}
+.notice{border:1px solid #715932;background:#261f15;color:#ffce78;border-radius:9px;padding:12px 15px;gap:5px 16px}
+.notice.active{background:#0d2627;border-color:#23554e;color:#89efd4}
+#source:empty,#warning:empty{display:none}
+#source{font-size:13px;margin:6px 0 0}
+.title{margin:24px 0 14px}
+h2{font-size:clamp(24px,3.5vw,32px)}
+section{margin-bottom:20px}
+.device,form{padding:12px 16px;background:#132331;border:1px solid var(--line);border-radius:10px}
+h3{font-size:clamp(15px,2.1vw,20px);padding-left:12px;border-left:3px solid var(--mint);letter-spacing:-.02em}
+.device small{margin-left:auto;color:#d4e0ea}
+button,input,select{background:#0b1520;border:1px solid #405566;color:inherit;border-radius:8px;padding:9px 13px;font:inherit}
+button,summary{cursor:pointer}button:hover{border-color:var(--mint)}
+.primary{background:var(--mint);color:#08241c;font-weight:750;border-color:transparent}
+.remove{padding:4px 9px;color:var(--dim);font-size:13px;background:transparent}
+.stage{position:relative;isolation:isolate;overflow:hidden;display:flex;justify-content:center;margin:10px 0;background:linear-gradient(#05080c,#0b1017 72%,#151c25 76%,#090f16 96%);border-radius:10px;border:1px solid #263442}
+.rig{position:absolute;top:3%;width:100%;height:13%;z-index:-1}
+.spot{position:relative;flex:0 0 16.66666%;text-align:center;height:clamp(182px,36vw,385px);font-size:clamp(10px,1.8vw,18px)}
+.lamp{position:absolute;width:100%;height:23%;top:6%;left:0;z-index:2}
+.light{position:absolute;inset:0;mix-blend-mode:screen;opacity:0}
+.cone{position:absolute;top:24%;height:55%;left:-20%;width:140%;filter:blur(clamp(3px,.85vw,10px))}
+.cone:before{content:"";display:block;width:100%;height:100%;clip-path:polygon(45% 0,55% 0,98% 100%,2% 100%);background:linear-gradient(90deg,transparent,currentColor 48%,currentColor 52%,transparent);mask-image:linear-gradient(black,#0005);-webkit-mask-image:linear-gradient(black,#0005)}
+.pool{position:absolute;top:68%;height:18%;left:-15%;width:130%;background:radial-gradient(ellipse,currentColor 4%,transparent 69%)}
+.pool:after{content:"";position:absolute;inset:29% 26%;background:radial-gradient(ellipse,#fff8,transparent 70%)}
+.spot span{position:absolute;inset:auto 0 3%;line-height:1.3;color:#afbfcb}
+.spot strong{display:block;color:white}
+.single .spot{flex-basis:min(40%,170px);height:255px}
+table{width:100%;table-layout:fixed;border-spacing:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;text-align:center;font-size:clamp(11px,1.7vw,16px)}
+th,td{padding:7px 0;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+tr:last-child>*{border-bottom:0}tr>*:last-child{border-right:0}
+thead,tbody tr:nth-child(even){background:#101b27}thead th{font-weight:600;color:#d8e4ed}
+tbody th:before,#led{content:"";display:inline-block;width:.68em;height:.68em;border-radius:50%;background:var(--dot);margin-right:.45em}
+#led{background:#475769}#led.on{background:#ffad43;box-shadow:0 0 10px #fa9326}
+form{justify-content:start;align-items:end}form[hidden]{display:none}
+label{color:var(--dim);font-size:13px}label:first-child{flex:auto}
+label>*{display:block;margin-top:5px;font-size:16px;width:100%}input{width:88px}
+#warning{color:#ffbf78}small,footer,details{font-size:14px;color:var(--dim)}
+details,.info,footer{padding:15px 0;border-top:1px solid var(--line)}
+summary{font-weight:650;color:white}#raw{display:block;white-space:pre;overflow:auto;max-height:300px}
+@media(max-width:680px){
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px 0}.stats div{padding:0 8px;flex-direction:column;font-size:13px}.stats div:nth-child(odd){border:0;padding:0}
+.device{padding:10px;gap:8px}.device small{order:3;width:100%}small,footer{font-size:12px}
+header,.title{gap:4px}header{padding:14px 0}.notice{font-size:13px;padding:9px}
+.primary{padding:8px 11px}form{padding:10px}label:first-child{flex-basis:100%}
+}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="steel" x2="0" y2="1"><stop stop-color="#303843"/><stop offset=".3" stop-color="#939ca3"/><stop offset=".55" stop-color="#414652"/><stop offset="1" stop-color="#090b10"/></linearGradient>
+<linearGradient id="shell"><stop stop-color="#05070b"/><stop offset=".22" stop-color="#3e464e"/><stop offset=".46" stop-color="#171b20"/><stop offset=".86" stop-color="#07080a"/><stop offset="1" stop-color="#454a50"/></linearGradient>
+<pattern id="cross" width="100" height="30" patternUnits="userSpaceOnUse"><path d="M-2 2L50 28 102 2M-2 28L50 2 102 28" stroke="#424955" stroke-width="3" fill="none"/></pattern>
+<symbol id="head" viewBox="0 0 80 90">
+<path d="M24 3V49Q24 54 32 54H48Q56 54 56 49V3" stroke="#07090c" stroke-width="7" fill="none"/>
+<path d="M23 3V49M55 3V49" stroke="#606770" stroke-width="2"/>
+<rect x="18" y="0" width="44" height="12" rx="4" fill="url(#steel)"/>
+<rect x="17" y="28" width="46" height="37" rx="9" fill="url(#shell)" stroke="#404650"/>
+<path d="M20 36H60M20 40H60M20 44H60" stroke="#080b0f" stroke-width="2"/>
+<ellipse cx="40" cy="63" rx="23" ry="15" fill="#06090d" stroke="#444d59" stroke-width="2"/>
+<g fill="currentColor"><ellipse cx="40" cy="64" rx="20" ry="12"/><g fill="#fff" opacity="var(--shine,0)">
+<circle cx="40" cy="64" r="4"/><circle cx="27" cy="64" r="3.6"/><circle cx="53" cy="64" r="3.6"/>
+<circle cx="33" cy="57" r="3.6"/><circle cx="47" cy="57" r="3.6"/><circle cx="33" cy="71" r="3.6"/><circle cx="47" cy="71" r="3.6"/></g></g>
+</symbol></defs></svg>
+<main>
+<header><h1><svg viewBox="0 0 38 32" fill="#6af2cb" aria-hidden="true"><rect y="19" width="5" height="13" rx="2"/><rect x="8" y="10" width="5" height="22" rx="2"/><rect x="16" width="5" height="32" rx="2"/><rect x="24" y="10" width="5" height="22" rx="2"/><rect x="32" y="19" width="5" height="13" rx="2"/></svg>THE POULTRIES <span>/ DMX</span></h1><span id="link" role="status">Connexion…</span></header>
+<div class="stats">
+<div>Appareils Wi-Fi <b id="clients">—</b></div><div>IP prioritaire <b id="ip">—</b></div>
+<div>Art-Net <b id="rate">—</b></div><div>Durée <b id="time">—</b></div></div>
+<div class="notice" id="notice"><div class="row"><strong id="activity">En attente de la carte ESP8266</strong><span id="count"></span></div><div id="source"></div></div>
+<p>Plan du boîtier · adresses du rouge</p><div id="preview"></div><div class="title"><h2>Projecteurs</h2><button class="primary" id="toggle" aria-expanded="false" aria-controls="add">+ Ajouter</button></div>
+<form id="add" hidden>
+<label>Profil<select id="type"><option value="14">Stairville CLB2.4 · 14 canaux</option><option value="26">Stairville CLB5 · 26 canaux</option><option value="3">PAR RGB · 3 canaux</option><option value="4">PAR RGBW · 4 canaux</option></select></label>
+<label>Adresse<input type="number" id="addr" min="1" max="512" value="27" required></label>
+<button class="primary" type="submit">Valider</button><button type="button" id="preset">Remplacer par 2 CLB2.4 + 2 PAR</button>
+<small>Profils enregistrés dans ce navigateur uniquement. Aucun ordre envoyé aux projecteurs.</small></form>
+<p id="warning" role="alert"></p>
+<div id="fixtures"></div>
+<div class="row"><button id="sync">Enregistrer sur le boîtier</button><small id="result" role="status">16 spots maximum, par adresse DMX</small></div>
+<div class="row info"><small><i id="led"></i><span id="mode">LED</span></small><small>Aperçu DMX · Stroboscope sans flash</small><small id="usb"></small></div>
+<details id="channels"><summary>512 canaux DMX</summary><code id="raw"></code></details>
+<footer><span id="version"></span><a href="/status">Données JSON</a></footer>
+</main>
+
+<script>
+const el=id=>document.getElementById(id), pad=(x,n=2)=>String(x).padStart(n,'0');
+let list=[], data=null, views=[];
+function valid(a,w){
+ return Number.isInteger(a)&&[3,4,14,26].includes(w)&&a>=1&&a+w<=513&&!list.some(([b,v])=>a<b+v&&b<a+w);
+}
+try{
+ const saved=JSON.parse(localStorage.getItem('poultries.profiles')||'null');
+ if(!Array.isArray(saved))throw Error();
+ for(const [a,w] of saved)if(valid(a,w))list.push([a,w]);
+}catch{list=[[1,14],[15,14],[29,3],[32,3]]}
+function layout(save){
+ list.sort((a,b)=>a[0]-b[0]);el('warning').textContent='';
+ if(save)el('result').textContent='Profils modifiés · synchronisation manuelle';
+ if(save)try{localStorage.setItem('poultries.profiles',JSON.stringify(list))}catch{el('warning').textContent='Profils conservés pour cette session uniquement.'}
+ el('fixtures').replaceChildren();views=[];
+ list.forEach(([a,w],idx)=>{
+  const bar=w===26||w===14, box=document.createElement('section');
+  const n=w===14?4:bar?6:1, channels=(w===3||w===14)?'RGB':'RGBW';
+  box.innerHTML='<div class="device"><h3>'+(w===14?'Stairville CLB2.4':bar?'Stairville CLB5':w===3?'PAR RGB':'PAR RGBW')+' · '+pad(a,3)+' – '+pad(a+w-1,3)+'</h3><small></small><button class="remove">Retirer</button></div><div class="stage'+(bar?'':' single')+'"><svg class="rig" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="30" fill="url(#cross)"/><rect width="1000" height="6" fill="url(#steel)"/><rect y="27" width="1000" height="8" fill="url(#steel)"/></svg></div>';
+  box.querySelector('button').onclick=()=>{list.splice(idx,1);layout(true)};
+  const stage=box.querySelector('.stage'),cells=[], table=document.createElement('table');
+  table.innerHTML='<thead><tr><th>DMX</th>'+Array.from({length:n},(_,i)=>'<th>Spot '+(i+1)+'</th>').join('')+'</tr></thead><tbody></tbody>';
+  const rows=Array.from(channels,(ch,i)=>{
+   const row=table.tBodies[0].insertRow();
+   row.innerHTML='<th scope="row" style="--dot:'+['#ff5555','#50ed84','#4a90ff','#fff'][i]+'">'+ch+'</th>';
+   return row;
+  });
+  for(let k=0;k<n;k++){
+   const j=bar?a+channels.length*k:a-1,c=document.createElement('div');c.className='spot';if(w===14)c.style.flexBasis='25%';
+   c.innerHTML='<svg class="lamp" viewBox="0 0 80 90" style="color:#202631" aria-hidden="true"><use href="#head" width="80" height="90"/></svg><div class="light"><div class="cone"></div><div class="pool"></div></div><span><strong>Spot '+(k+1)+'</strong>'+pad(j+1,3)+'</span>';
+   stage.append(c);
+   cells.push([j,c.firstElementChild,c.querySelector('.light'),rows.map(row=>{const cell=row.insertCell();cell.textContent='—';return cell})]);
+  }
+  box.append(table);
+
+  el('fixtures').append(box);views.push({a,w,cells,label:box.querySelector('small')});
+ });
+ const next=list.reduce((n,[a,w])=>Math.max(n,a+w),1);
+ el('addr').value=next>512?1:next;paint();
+}
+let patchVersion=null,previewSpots=[];
+async function readPatch(s,controlSignal){
+ if(patchVersion===s.patchId)return;
+ const res=await fetch('/api/patch',{cache:'no-store',signal:controlSignal});
+ if(!res.ok)throw Error();
+ const patch=await res.json();
+ previewSpots=patch.spots;patchVersion=s.patchId;
+ el('preview').replaceChildren();
+ for(const v of previewSpots){
+  const cell=document.createElement('span');
+  cell.style.cssText='display:inline-block;text-align:center;margin:5px;font-size:12px';
+  cell.innerHTML='<i style="display:block;border-radius:50%;width:22px;height:22px;border:1px solid #778899"></i>'+pad(v.r,3);
+  el('preview').append(cell);
+ }
+ if(!previewSpots.length)el('preview').textContent='Aucun spot configuré';
+}
+el('preset').onclick=()=>{
+ list=[[1,14],[15,14],[29,3],[32,3]];layout(true);
+};
+
+el('sync').onclick=async()=>{
+ const count=list.reduce((n,[a,w])=>n+(w===26?6:w===14?4:1),0);
+ if(count>16){el('result').textContent='Maximum 16 spots sur le boîtier';return}
+ const profiles=list.map(pair=>pair.join(':')).join(',')||'none';
+ el('sync').disabled=true;
+ try{
+  const res=await fetch('/screen',{method:'POST',headers:{'X-DMX-Screen':'1','Content-Type':'application/x-www-form-urlencoded'},body:'profiles='+encodeURIComponent(profiles)});
+  if(!res.ok)throw Error();
+  el('result').textContent=count+' pastille(s) enregistrée(s) sur le boîtier';
+ }catch{el('result').textContent='Envoi impossible. Vérifier la connexion.'}
+ finally{el('sync').disabled=false}
+};
+el('toggle').onclick=()=>{
+ const form=el('add');form.hidden=!form.hidden;
+ el('toggle').setAttribute('aria-expanded',String(!form.hidden));
+ el('toggle').textContent=form.hidden?'+ Ajouter':'Fermer';
+ if(form.hidden)el('warning').textContent='';
+};
+el('add').onsubmit=e=>{
+ e.preventDefault();const a=Number(el('addr').value),w=Number(el('type').value);
+ if(!valid(a,w)){el('warning').textContent='Canaux déjà utilisés ou au-delà du canal 512.';return}
+ list.push([a,w]);el('toggle').click();layout(true);
+};
+function paint(){
+ if(!data)return;
+ previewSpots.forEach((v,i)=>{
+  const m=v.dimmer?data[v.dimmer-1]/255:1,W=v.w?data[v.w-1]:0;
+  const rgb=[data[v.r-1]+W,data[v.g-1]+W*.84,data[v.b-1]+W*.62].map(x=>Math.floor(Math.min(255,Math.floor(x))*m));
+  el('preview').children[i].firstElementChild.style.background='rgb('+rgb.join(',')+')';
+ });
+ for(const {a,w,cells,label} of views){
+  const m=(w===26||w===14)?data[a-1]/255:1;
+  if(w===26||w===14)label.textContent='Intensité '+Math.round(m*100)+' % · Stroboscope '+data[a+w-2]+'/255';
+  for(const [j,lamp,light,values] of cells){
+   const r=data[j],g=data[j+1],b=data[j+2],white=values.length===3?0:data[j+3];
+   const rgb=[r+white,g+white*(w===26?.84:1),b+white*(w===26?.62:1)].map(x=>Math.min(x,255));
+   const peak=Math.max(...rgb),power=peak*m/255;
+   light.style.color='rgb('+rgb.map(x=>Math.round(x*255/(peak||1))).join(',')+')';
+   light.style.opacity=power;
+   lamp.style.color='rgb('+rgb.map(x=>Math.round(15+x*m*.94)).join(',')+')';
+   lamp.style.setProperty('--shine',power*.88);
+   values.forEach((v,i)=>{if(v.textContent!==String(data[j+i]))v.textContent=data[j+i]});
+  }
+ }
+
+ if(el('channels').open)el('raw').textContent=Array.from({length:64},(_,i)=>pad(i*8+1,3)+' │ '+data.slice(i*8,i*8+8).map(x=>pad(x,3)).join('  ')).join('\n');
+}
+el('channels').ontoggle=paint;
+function render(s){
+ if(!/^[a-f0-9]{1024}$/i.test(s.dmx))throw Error();
+ data=s.dmx.match(/../g).map(x=>parseInt(x,16));
+ el('link').className=s.wifi?'live':'';el('link').textContent=s.wifi?'● Wi-Fi connecté':'Wi-Fi indisponible';
+ el('clients').textContent=s.clients;el('ip').textContent=s.priorityIp||'Aucune';
+ el('rate').textContent=s.fps.toFixed(1)+' tr/s';
+ const t=s.uptimeSeconds;
+ el('time').textContent=[Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(x=>pad(x)).join(':');
+ el('notice').classList.toggle('active',s.udp&&s.packets>0&&s.ageMs<2000);
+ el('activity').textContent=!s.udp?'Erreur UDP':!s.packets?'En attente de trames':s.ageMs<2000?'Art-Net en réception':'Dernière trame il y a '+Math.floor(s.ageMs/1000)+' s';
+ el('count').textContent='Univers '+s.universe+' · '+s.packets.toLocaleString('fr')+' trames';
+ el('source').textContent=s.sources.map(c=>c.ip+' · '+c.length+' canaux').join('   /   ')||'Aucune source active';
+ el('led').className=s.led?'on':'';
+ el('mode').textContent='LED · '+(!s.wifi||!s.udp?'erreur':s.flash?'commande reçue':s.clients?'fixe':'attente');
+ el('usb').textContent='Série '+(s.serial?'active':'en veille');
+ el('version').textContent=s.name+' · v'+s.version+' · '+(s.dmxStarted?'DMX GPIO2 · '+s.dmxFps.toFixed(1)+' tr/s · '+s.dmxErrors+' erreur(s) UART':'Échec du démarrage DMX');
+ paint();
+}
+async function refresh(){
+ if(document.hidden)return setTimeout(refresh,1000);
+ const control=new AbortController(),timeout=setTimeout(()=>control.abort(),2500);
+ try{
+  const res=await fetch('/status?live=1',{cache:'no-store',signal:control.signal});
+  if(!res.ok)throw Error();const status=await res.json();await readPatch(status,control.signal);render(status);
+ }catch{
+  el('notice').classList.remove('active');el('link').className='';el('link').textContent='Hors ligne · valeurs figées';
+  el('activity').textContent='Connexion à la carte ESP8266 interrompue';el('rate').textContent='—';
+ }finally{clearTimeout(timeout);setTimeout(refresh,el('link').className?250:1200)}
+}
+layout(false);refresh();
+</script></body></html>
+)WEB";
+
+// Canaux DMX numerotes de 1 a 512. Zero indique une fonction absente.
+struct Light { uint16_t r,g,b,w,dimmer; };
+struct Patch { Light spots[16]; };
+Patch currentPatch = {};
+String patchJson;
+uint32_t patchId = 0;
+
+bool validPatch(const Patch& p)
+{
+    bool end = false;
+    for (auto v : p.spots) {
+        if (!v.r && !v.g && !v.b && !v.w && !v.dimmer) { end = true; continue; }
+        if (end || !v.r || !v.g || !v.b) return false;
+        uint16_t channels[] = {v.r,v.g,v.b,v.w,v.dimmer};
+        for (int i=0;i<5;i++) {
+            if (channels[i]>512) return false;
+            for (int j=0;j<i;j++)
+                if (channels[i] && channels[i]==channels[j]) return false;
+        }
+    }
+    return true;
+}
+
+// Convertit les profils de la regie et de la version 1.9 en canaux explicites.
+bool addFixture(Patch& p, int& count, int& next, int a, int width)
+{
+    if (width!=3 && width!=4 && width!=14 && width!=26) return false;
+    int n = width==26 ? 6 : width==14 ? 4 : 1;
+    int stride = width==26 || width==4 ? 4 : 3;
+    if (a<next || a+width>513 || count+n>16) return false;
+    next = a+width;
+    for (int i=0;i<n;i++) {
+        int base = a+(n>1)+i*stride;
+        Light& v = p.spots[count++];
+        v.r=base; v.g=base+1; v.b=base+2;
+        v.w=stride==4 ? base+3 : 0;
+        v.dimmer=n>1 ? a : 0;
+    }
+    return true;
+}
+
+void publishPatch(const Patch& p)
+{
+    currentPatch=p;
+    patchJson="{\"universe\":0,\"spots\":[";
+    char line[90];
+    for (auto v : p.spots) {
+        if (!v.r) break;
+        snprintf(line,sizeof(line),"{\"r\":%u,\"g\":%u,\"b\":%u,\"w\":%u,\"dimmer\":%u}",v.r,v.g,v.b,v.w,v.dimmer);
+        if (!patchJson.endsWith("[")) patchJson+=',';
+        patchJson+=line;
+    }
+    patchJson+="]}";
+    ++patchId;
+}
+
+void loadDots()
+{
+    Patch p = {};
+    EEPROM.begin(256);
+    uint32_t magic=0;
+    EEPROM.get(0,magic);
+    EEPROM.get(4,p);
+    if (magic==0x444D5801 && validPatch(p)) {
+        publishPatch(p);
+        return;
+    }
+    p = {};
+    int count=0,next=1;
+    addFixture(p,count,next,1,14);
+    addFixture(p,count,next,15,14);
+    addFixture(p,count,next,29,3);
+    addFixture(p,count,next,32,3);
+    publishPatch(p);
+}
+
+void storePatch(const Patch& p)
+{
+    if (memcmp(&p,&currentPatch,sizeof(p))) {
+        uint32_t magic=0x444D5801;
+        EEPROM.put(0,magic);
+        EEPROM.put(4,p);
+        if (!EEPROM.commit()) {
+            server.send(500,"text/plain","Storage error");
+            return;
+        }
+        publishPatch(p);
+    }
+    server.send(200,"application/json",patchJson);
+}
+
+void saveDots()
+{
+    Patch p = {};
+    String input=server.arg("profiles");
+    bool valid=server.hasHeader("X-DMX-Screen") && input.length()<=112;
+    int pos=0,count=0,next=1;
+    if (input!="none") while (valid) {
+        unsigned a,w;
+        int used=0;
+        if (sscanf(input.c_str()+pos,"%3u:%2u%n",&a,&w,&used)!=2 || !used ||
+            a>512 || w>26 || !addFixture(p,count,next,a,w)) {valid=false;break;}
+        pos+=used;
+        if (pos==input.length()) break;
+        if (input[pos++]!=',') valid=false;
+    }
+    if (!valid) {server.send(400,"text/plain","Invalid profiles");return;}
+    storePatch(p);
+}
+
+bool decodePatch(JsonVariantConst root, Patch& p)
+{
+    if (!root.is<JsonObjectConst>()) return false;
+    if (root.containsKey("universe") && (!root["universe"].is<int>() || root["universe"].as<int>()!=ARTNET_UNIVERSE)) return false;
+    JsonArrayConst spots=root["spots"].as<JsonArrayConst>();
+    if (spots.isNull() || spots.size()>16) return false;
+    int i=0;
+    for (JsonObjectConst item : spots) {
+        if (item.isNull()) return false;
+        Light& v=p.spots[i++];
+        const char* keys[]={"r","g","b","w","dimmer"};
+        uint16_t* values[]={&v.r,&v.g,&v.b,&v.w,&v.dimmer};
+        for (int j=0;j<5;j++) {
+            if (j>=3 && !item.containsKey(keys[j])) continue;
+            JsonVariantConst ch=item[keys[j]];
+            if (!ch.is<uint16_t>() || ch.as<uint16_t>()>512 || (j<3 && ch.as<int>()==0)) return false;
+            *values[j]=ch.as<uint16_t>();
+        }
+    }
+    return validPatch(p);
+}
+
+void receivePatch()
+{
+    String body=server.arg("plain");
+    if (body.length()>2048) {server.send(413,"text/plain","Max 2048 bytes");return;}
+    Patch p={};
+    DynamicJsonDocument doc(3072);
+    bool valid=!deserializeJson(doc,body,DeserializationOption::NestingLimit(3)) &&
+               decodePatch(doc.as<JsonVariantConst>(),p);
+    if (!valid) {server.send(400,"text/plain","Invalid DMX patch");return;}
+    storePatch(p);
+}
+
 void configureHttpServer()
 {
-    server.on("/", []()
-    {
-        Serial.println("[HTTP] GET /");
-
-        server.send(
-            200,
-            "text/plain",
-            "The Poultries - Art-Net Controller OK"
-        );
+    server.collectHeaders("X-DMX-Screen");
+    server.on("/screen", HTTP_POST, saveDots);
+    server.on("/api/patch", HTTP_POST, receivePatch);
+    server.on("/api/patch", HTTP_GET, [](){
+        server.sendHeader("Cache-Control","no-store");
+        server.send(200,"application/json",patchJson);
+    });
+    server.on("/", HTTP_GET, []() {
+        server.sendHeader("Cache-Control", "no-store");
+        server.send_P(200, PSTR("text/html; charset=utf-8"), dashboard);
     });
 
-    server.on("/status", []()
-    {
-        Serial.println("[HTTP] GET /status");
-
-        String json = "{";
+    server.on("/status", HTTP_GET, []() {
+        const bool live = server.hasArg("live");
+        String json;
+        json.reserve(live ? 2100 : 1050);
+        json = "{";
 
         json += "\"name\":\"";
         json += nodeName;
@@ -218,6 +694,15 @@ void configureHttpServer()
         json += ",\"packets\":";
         json += String(packetCount);
 
+        json += ",\"priorityIp\":";
+        if (prioritySource) {
+            json += "\"";
+            json += prioritySource->ip.toString();
+            json += "\"";
+        } else {
+            json += "null";
+        }
+
         json += ",\"polls\":";
         json += String(pollCount);
 
@@ -238,7 +723,45 @@ void configureHttpServer()
 
         json += active ? "true" : "false";
 
-        json += ",\"dmxOutput\":false";
+        json += ",\"patchId\":"; json += String(patchId);
+        json += ",\"dmxStarted\":"; json += txStarted ? "true" : "false";
+        json += ",\"dmxOutput\":"; json += txRate > 0 ? "true" : "false";
+        json += ",\"dmxFps\":"; json += String(txRate, 1);
+        json += ",\"dmxFrames\":"; json += String(txFrames);
+        json += ",\"dmxErrors\":"; json += String(txErrors);
+
+        json += ",\"wifi\":"; json += wifiStarted ? "true" : "false";
+        json += ",\"udp\":"; json += udpStarted ? "true" : "false";
+        json += ",\"led\":"; json += ledState ? "true" : "false";
+        json += ",\"flash\":"; json += flashing ? "true" : "false";
+        json += ",\"serial\":"; json += serialReady ? "true" : "false";
+        json += ",\"fps\":"; json += String(receiveRate, 1);
+        json += ",\"ageMs\":";
+        if (packetCount) json += String(millis() - lastPacketTime);
+        else json += "null";
+        json += ",\"sources\":[";
+        bool comma = false;
+        for (const auto& client : sources) {
+            if (!client.length) continue;
+            if (comma) json += ',';
+            json += "{\"ip\":\"";
+            json += client.ip.toString();
+            json += "\",\"length\":";
+            json += String(client.length);
+            json += '}';
+            comma = true;
+        }
+        json += ']';
+        if (live) {
+            const char hex[] = "0123456789abcdef";
+            json += ",\"dmx\":\"";
+            for (uint8_t value : dmxData) {
+                json += hex[value >> 4];
+                json += hex[value & 15];
+            }
+            json += '"';
+        }
+        server.sendHeader("Cache-Control", "no-store");
 
         json += "}";
 
@@ -251,8 +774,8 @@ void configureHttpServer()
 
     server.onNotFound([]()
     {
-        Serial.print("[HTTP] Page inconnue : ");
-        Serial.println(server.uri());
+        LOG_USB(print("[HTTP] Page inconnue : "));
+        LOG_USB(println(server.uri()));
 
         server.send(
             404,
@@ -263,7 +786,7 @@ void configureHttpServer()
 
     server.begin();
 
-    Serial.println("[HTTP] Serveur HTTP actif");
+    LOG_USB(println("[HTTP] Serveur HTTP actif"));
 }
 
 // ======================================================
@@ -298,7 +821,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x01;
+    reply[17] = 0x02;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;
@@ -336,9 +859,8 @@ void sendArtPollReply(IPAddress destination)
     // PortTypes : sortie DMX512
     reply[174] = 0x80;
 
-    // GoodOutput : donnees Art-Net recues
-    // Ne signifie pas encore une sortie physique DMX.
-    reply[182] = 0x00;
+    // GoodOutput : emission sur le port, sans retour du projecteur.
+    reply[182] = txRate > 0 ? 0x80 : 0x00;
 
     // SwOut : numero d'univers du port
     reply[190] = ARTNET_UNIVERSE & 0x0F;
@@ -375,20 +897,20 @@ void sendArtPollReply(IPAddress destination)
     {
         pollReplyCount++;
 
-        Serial.print("[ARTNET] ArtPollReply envoye vers ");
-        Serial.println(destination);
+        LOG_USB(print("[ARTNET] ArtPollReply envoye vers "));
+        LOG_USB(println(destination));
 
-        Serial.print("[ARTNET] Nom : ");
-        Serial.println(nodeName);
+        LOG_USB(print("[ARTNET] Nom : "));
+        LOG_USB(println(nodeName));
 
-        Serial.print("[ARTNET] Univers : ");
-        Serial.println(ARTNET_UNIVERSE);
+        LOG_USB(print("[ARTNET] Univers : "));
+        LOG_USB(println(ARTNET_UNIVERSE));
     }
     else
     {
-        Serial.println(
+        LOG_USB(println(
             "[ERROR] Echec envoi ArtPollReply"
-        );
+        ));
     }
 }
 
@@ -399,15 +921,14 @@ void sendArtPollReply(IPAddress destination)
 void processArtPoll(IPAddress source)
 {
     pollCount++;
-    lastDiscoveryTime = millis();
 
-    Serial.println();
+    LOG_USB(println());
 
-    Serial.print("[ARTNET] ArtPoll #");
-    Serial.print(pollCount);
+    LOG_USB(print("[ARTNET] ArtPoll #"));
+    LOG_USB(print(pollCount));
 
-    Serial.print(" recu depuis ");
-    Serial.println(source);
+    LOG_USB(print(" recu depuis "));
+    LOG_USB(println(source));
 
     sendArtPollReply(source);
 }
@@ -415,6 +936,191 @@ void processArtPoll(IPAddress source)
 // ======================================================
 // ART-NET : RECEPTION ARTDMX
 // ======================================================
+
+void expireSources(uint32_t now)
+{
+    for (auto& client : sources) {
+        if (!client.length || uint32_t(now - client.lastSeen) < SOURCE_TIMEOUT_MS)
+            continue;
+        if (prioritySource == &client) {
+            prioritySource = nullptr;
+            LOG_USB(println("[ARTNET] Priorite expiree, sortie conservee"));
+        }
+        client.length = 0;
+    }
+}
+
+bool applyCommand(IPAddress ip, const uint8_t* data, uint16_t length, uint32_t now)
+{
+    expireSources(now);
+    DmxSource* client = nullptr;
+    for (auto& entry : sources) {
+        if (entry.length && entry.ip == ip) {
+            client = &entry;
+            break;
+        }
+        if (!entry.length && !client)
+            client = &entry;
+    }
+    // Ne jamais evincer un flux actif pour une neuvieme source.
+    if (!client)
+        return false;
+
+    client->lastSeen = now;
+    if (client->length == length && memcmp(client->values, data, length) == 0)
+        return false;
+
+    client->ip = ip;
+    client->length = length;
+    memcpy(client->values, data, length);
+
+    // Une commande identique a la sortie ne vole pas la priorite.
+    bool changed = memcmp(dmxData, data, length) != 0;
+    if (!changed && prioritySource)
+        return false;
+
+    // Les canaux absents d'une trame courte conservent leur valeur.
+    memcpy(dmxData, data, length);
+    if (prioritySource != client) {
+        prioritySource = client;
+        LOG_USB(print("[ARTNET] Priorite : "));
+        LOG_USB(println(ip));
+    }
+    return changed;
+}
+
+// Moniteur serie : ArtDmx transporte des valeurs, sans profil de projecteur.
+// Chaque entree indique la largeur du profil a son adresse de depart.
+uint8_t profiles[512] = {};
+uint8_t displayed[512] = {};
+uint8_t snapshot[512];
+bool monitorPending = false;
+bool fullReport = false;
+bool firstReport = true;
+uint32_t lastReport = 0;
+int nextChannel = 512;
+int spot = 0;
+
+void monitorCommand(char* cmd)
+{
+    for (char* p = cmd; *p; ++p) *p = toupper((unsigned char)*p);
+    if (!strcmp(cmd, "RAW")) {
+        memset(profiles, 0, sizeof(profiles));
+    } else if (strcmp(cmd, "SHOW")) {
+        char name[8], extra;
+        unsigned address;
+        if (sscanf(cmd, "%7s %3u %c", name, &address, &extra) != 2) {
+            LOG_USB(println("[MON] CLB 1 | RGB 27 | RGBW 30 | RAW | SHOW"));
+            return;
+        }
+        int width = !strcmp(name, "CLB") ? 26 : !strcmp(name, "RGBW") ? 4 :
+                    !strcmp(name, "RGB") ? 3 : 0;
+        if (!width || address < 1 || address > 513u - width) {
+            LOG_USB(println("[MON] Profil ou adresse invalide"));
+            return;
+        }
+        int start = address - 1;
+        for (int i = 0; i < start + width; ++i) {
+            if (profiles[i] && i + profiles[i] > start) {
+                LOG_USB(println("[MON] Chevauchement : RAW pour effacer les profils"));
+                return;
+            }
+        }
+        profiles[start] = width;
+    }
+    LOG_USB(println("[MON] OK"));
+    nextChannel = 512;
+    spot = 0;
+    fullReport = !strcmp(cmd, "SHOW");
+    firstReport = true;
+    monitorPending = true;
+}
+
+void updateMonitor()
+{
+    // Commandes terminees par CR ou LF. Lecture bornee, sans attente.
+    static char line[24];
+    static unsigned used = 0;
+    if (!serialReady) {
+        used = 0;
+        return;
+    }
+    for (int n = 0; n < 32 && Serial.available(); ++n) {
+        int c = Serial.read();
+        if (c < 0) break;
+        if (c == 10 || c == 13) {
+            if (used && used < sizeof(line)) {
+                line[used] = 0;
+                monitorCommand(line);
+            }
+            used = 0;
+        } else if (used < sizeof(line)) {
+            line[used++] = char(c);
+        }
+    }
+
+    // Une ligne par tour. Une animation ne bloque pas la reception UDP.
+    if (Serial.availableForWrite() < 96) return;
+    if (nextChannel == 512) {
+        uint32_t now = millis();
+        if (!monitorPending || (!firstReport && now - lastReport < 500)) return;
+        monitorPending = false;
+        if (!firstReport && !memcmp(displayed, dmxData, 512)) return;
+        memcpy(snapshot, dmxData, 512);
+        lastReport = now;
+        nextChannel = 0;
+        LOG_USB(printf("[DMX] Univers %u | Trames recues %lu | Priorite ",
+                      ARTNET_UNIVERSE, packetCount));
+        if (prioritySource) LOG_USB(println(prioritySource->ip));
+        else LOG_USB(println("aucune"));
+        return;
+    }
+
+    while (nextChannel < 512) {
+        int i = nextChannel;
+        int width = profiles[i];
+        if (!width) {
+            // Les canaux non affectes restent visibles, meme a l'adresse 512.
+            while (nextChannel < 512 && !profiles[nextChannel] && nextChannel < i + 8)
+                ++nextChannel;
+            char out[80];
+            int pos = 0;
+            for (int j = i; j < nextChannel; ++j) {
+                if (fullReport || snapshot[j] != (firstReport ? 0 : displayed[j]))
+                    pos += snprintf(out + pos, sizeof(out) - pos, " %03d=%03u", j+1, snapshot[j]);
+            }
+            memcpy(displayed+i, snapshot+i, nextChannel-i);
+            if (!pos) continue;
+            LOG_USB(printf("[DMX]%s\n", out));
+            break;
+        }
+        // CLB en mode 26 : master, six groupes RGBW, stroboscope.
+
+        if (!spot && !firstReport && !memcmp(displayed+i, snapshot+i, width)) {
+            nextChannel += width;
+            continue;
+        }
+        if (width == 26 && !spot) {
+            LOG_USB(printf("[CLB %03d] Master=%u Strobe=%u\n", i+1, snapshot[i], snapshot[i+25]));
+            spot = 1;
+            return;
+        }
+        int j = width == 26 ? i + 1 + (spot-1)*4 : i;
+        if (width == 26) LOG_USB(printf("  Spot %d ", spot));
+        LOG_USB(printf("[%03d] R=%03u G=%03u B=%03u", j+1, snapshot[j], snapshot[j+1], snapshot[j+2]));
+        if (width != 3) LOG_USB(printf(" W=%03u", snapshot[j+3]));
+        LOG_USB(println());
+        if (width == 26 && ++spot <= 6) return;
+        spot = 0;
+        memcpy(displayed+i, snapshot+i, width);
+        nextChannel += width;
+        break;
+    }
+    if (nextChannel == 512) {
+        firstReport = false;
+        fullReport = false;
+    }
+}
 
 void processArtDmx(
     int len,
@@ -441,53 +1147,25 @@ void processArtDmx(
         dmxLength % 2 != 0 ||
         len < 18 + dmxLength)
     {
-        Serial.println(
+        LOG_USB(println(
             "[ARTNET] Trame DMX invalide"
-        );
+        ));
 
         return;
     }
 
-    memcpy(
-        dmxData,
-        packetBuffer + 18,
-        dmxLength
-    );
+    const uint32_t now = millis();
+    const bool changed = applyCommand(source, packetBuffer + 18, dmxLength, now);
+    if (!flashing && (packetCount == 0 || changed))
+    {
+        flashStart = now;
+        flashing = true;
+    }
 
     packetCount++;
-    lastPacketTime = millis();
+    lastPacketTime = now;
 
-    static unsigned long lastArtNetLog = 0;
-
-    if (packetCount == 1 ||
-        millis() - lastArtNetLog >= 500)
-    {
-        lastArtNetLog = millis();
-
-        Serial.print("[ARTNET] Trame #");
-        Serial.print(packetCount);
-
-        Serial.print(" | Source : ");
-        Serial.print(source);
-
-        Serial.print(" | Univers : ");
-        Serial.print(universe);
-
-        Serial.print(" | Canaux : ");
-        Serial.print(dmxLength);
-
-        Serial.print(" | Valeurs : ");
-
-        for (int i = 0;
-             i < min((int)dmxLength, 8);
-             i++)
-        {
-            Serial.print(dmxData[i]);
-            Serial.print(" ");
-        }
-
-        Serial.println();
-    }
+    if (changed || packetCount == 1) monitorPending = true;
 }
 
 // ======================================================
@@ -500,6 +1178,12 @@ void processArtNet()
 
     if (packetSize <= 0)
         return;
+
+    if (packetSize > (int)sizeof(packetBuffer))
+    {
+        while (udp.available()) udp.read(packetBuffer,sizeof(packetBuffer));
+        return;
+    }
 
     IPAddress source = udp.remoteIP();
 
@@ -541,11 +1225,11 @@ void processArtNet()
 
         default:
 
-            Serial.print(
+            LOG_USB(print(
                 "[ARTNET] OpCode non gere : 0x"
-            );
+            ));
 
-            Serial.println(opcode, HEX);
+            LOG_USB(println(opcode, HEX));
 
             break;
     }
@@ -558,15 +1242,19 @@ void processArtNet()
 void setup()
 {
     Serial.begin(115200);
+    serialReady = true; // UART0 via pont USB
+    txStarted = startDmx();
 
-    pinMode(LED_BUILTIN, OUTPUT);
+    if (STATUS_LED_PIN != 2) pinMode(STATUS_LED_PIN, OUTPUT);
     setLed(false);
 
-    Serial.println();
-    Serial.println("========================================");
-    Serial.println(" THE POULTRIES - DMX CONTROLLER");
-    Serial.println(" Firmware 1.1.0 - ESP8266");
-    Serial.println("========================================");
+    LOG_USB(println());
+    LOG_USB(println("========================================"));
+    LOG_USB(println(" THE POULTRIES - DMX CONTROLLER"));
+    LOG_USB(print(" Firmware "));
+    LOG_USB(print(firmwareVersion));
+    LOG_USB(println(" - ESP8266"));
+    LOG_USB(println("========================================"));
 
     // Trois clignotements au demarrage
     for (int i = 0; i < 3; i++)
@@ -579,7 +1267,7 @@ void setup()
     }
 
     // Initialisation Wi-Fi
-    Serial.println("[INIT] Demarrage du WiFi...");
+    LOG_USB(println("[INIT] Demarrage du WiFi..."));
 
     WiFi.mode(WIFI_AP);
 
@@ -587,63 +1275,64 @@ void setup()
 
     if (wifiStarted)
     {
-        Serial.println(
+        LOG_USB(println(
             "[WIFI] Point d'acces initialise"
-        );
+        ));
 
-        Serial.print("[WIFI] SSID : ");
-        Serial.println(ssid);
+        LOG_USB(print("[WIFI] SSID : "));
+        LOG_USB(println(ssid));
 
-        Serial.print("[WIFI] Adresse IP : ");
-        Serial.println(WiFi.softAPIP());
+        LOG_USB(print("[WIFI] Adresse IP : "));
+        LOG_USB(println(WiFi.softAPIP()));
 
-        Serial.print("[WIFI] Adresse MAC : ");
-        Serial.println(WiFi.softAPmacAddress());
+        LOG_USB(print("[WIFI] Adresse MAC : "));
+        LOG_USB(println(WiFi.softAPmacAddress()));
     }
     else
     {
-        Serial.println(
+        LOG_USB(println(
             "[ERROR] Impossible de demarrer le WiFi"
-        );
+        ));
     }
 
+    loadDots();
     configureHttpServer();
 
     udpStarted = udp.begin(ARTNET_PORT) != 0;
 
     if (udpStarted)
     {
-        Serial.print("[ARTNET] Port UDP : ");
-        Serial.println(ARTNET_PORT);
+        LOG_USB(print("[ARTNET] Port UDP : "));
+        LOG_USB(println(ARTNET_PORT));
 
-        Serial.println("[ARTNET] ArtPoll actif");
-        Serial.println("[ARTNET] ArtPollReply actif");
-        Serial.println("[ARTNET] ArtDmx actif");
+        LOG_USB(println("[ARTNET] ArtPoll actif"));
+        LOG_USB(println("[ARTNET] ArtPollReply actif"));
+        LOG_USB(println("[ARTNET] ArtDmx actif"));
     }
     else
     {
-        Serial.println(
+        LOG_USB(println(
             "[ERROR] Impossible de demarrer Art-Net"
-        );
+        ));
     }
 
-    Serial.print("[SYSTEM] Nom : ");
-    Serial.println(nodeName);
+    LOG_USB(print("[SYSTEM] Nom : "));
+    LOG_USB(println(nodeName));
 
-    Serial.print("[SYSTEM] Univers : ");
-    Serial.println(ARTNET_UNIVERSE);
+    LOG_USB(print("[SYSTEM] Univers : "));
+    LOG_USB(println(ARTNET_UNIVERSE));
 
-    Serial.print("[SYSTEM] RAM libre : ");
-    Serial.println(ESP.getFreeHeap());
+    LOG_USB(print("[SYSTEM] RAM libre : "));
+    LOG_USB(println(ESP.getFreeHeap()));
 
-    Serial.println("========================================");
+    LOG_USB(println("========================================"));
 
-    if (wifiStarted && udpStarted)
-        Serial.println(" CONTROLEUR PRET !");
+    if (wifiStarted && udpStarted && txStarted)
+        LOG_USB(println(" CONTROLEUR PRET !"));
     else
-        Serial.println(" ERREUR INITIALISATION !");
+        LOG_USB(println(" ERREUR INITIALISATION !"));
 
-    Serial.println("========================================");
+    LOG_USB(println("========================================"));
 }
 
 // ======================================================
@@ -652,15 +1341,21 @@ void setup()
 
 void loop()
 {
+    serviceDmx();
+    updateTelemetry();
+    expireSources(millis());
     server.handleClient();
 
+    serviceDmx();
     processArtNet();
+    updateMonitor();
 
     updateLed();
 
-    checkWifiClients();
+    if (serialReady) checkWifiClients();
 
-    printDiagnostics();
+    if (serialReady) printDiagnostics();
 
+    serviceDmx();
     yield();
 }

@@ -3,6 +3,8 @@
 #include <WiFiUdp.h>
 #include <driver/uart.h>
 #include <atomic>
+#include <Preferences.h>
+#include <cJSON.h>
 
 #if !ARDUINO_USB_CDC_ON_BOOT
 #error "Activer USB CDC On Boot : D6/GPIO43 est reserve au DMX."
@@ -17,7 +19,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-DMX-01";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.7.0";
+const char* firmwareVersion = "1.8.0";
 constexpr uint8_t STATUS_LED_PIN = 21;
 
 const uint16_t ARTNET_PORT = 6454;
@@ -41,6 +43,7 @@ uint8_t dmxData[512] = {0};
 
 // Un seul univers. Les sources ArtDmx sont distinctes des stations Wi-Fi.
 constexpr uint32_t SOURCE_TIMEOUT_MS = 15000;
+struct Patch;
 struct DmxSource {
     IPAddress ip;
     uint32_t lastSeen;
@@ -372,14 +375,15 @@ header,.title{gap:4px}header{padding:14px 0}.notice{font-size:13px;padding:9px}
 <div>Appareils Wi-Fi <b id="clients">—</b></div><div>IP prioritaire <b id="ip">—</b></div>
 <div>Art-Net <b id="rate">—</b></div><div>Durée <b id="time">—</b></div></div>
 <div class="notice" id="notice"><div class="row"><strong id="activity">En attente du XIAO</strong><span id="count"></span></div><div id="source"></div></div>
-<div class="title"><h2>Projecteurs</h2><button class="primary" id="toggle" aria-expanded="false" aria-controls="add">+ Ajouter</button></div>
+<p>Plan du boîtier · adresses du rouge</p><div id="preview"></div><div class="title"><h2>Projecteurs</h2><button class="primary" id="toggle" aria-expanded="false" aria-controls="add">+ Ajouter</button></div>
 <form id="add" hidden>
-<label>Profil<select id="type"><option value="26">Stairville CLB5 · 26 canaux</option><option value="3">PAR RGB · 3 canaux</option><option value="4">PAR RGBW · 4 canaux</option></select></label>
+<label>Profil<select id="type"><option value="14">Stairville CLB2.4 · 14 canaux</option><option value="26">Stairville CLB5 · 26 canaux</option><option value="3">PAR RGB · 3 canaux</option><option value="4">PAR RGBW · 4 canaux</option></select></label>
 <label>Adresse<input type="number" id="addr" min="1" max="512" value="27" required></label>
-<button class="primary" type="submit">Valider</button>
+<button class="primary" type="submit">Valider</button><button type="button" id="preset">Remplacer par 2 CLB2.4 + 2 PAR</button>
 <small>Profils enregistrés dans ce navigateur uniquement. Aucun ordre envoyé aux projecteurs.</small></form>
 <p id="warning" role="alert"></p>
 <div id="fixtures"></div>
+<div class="row"><button id="sync">Enregistrer sur le boîtier</button><small id="result" role="status">16 spots maximum, par adresse DMX</small></div>
 <div class="row info"><small><i id="led"></i><span id="mode">LED</span></small><small>Aperçu DMX · Stroboscope sans flash</small><small id="usb"></small></div>
 <details id="channels"><summary>512 canaux DMX</summary><code id="raw"></code></details>
 <footer><span id="version"></span><a href="/status">Données JSON</a></footer>
@@ -389,21 +393,22 @@ header,.title{gap:4px}header{padding:14px 0}.notice{font-size:13px;padding:9px}
 const el=id=>document.getElementById(id), pad=(x,n=2)=>String(x).padStart(n,'0');
 let list=[], data=null, views=[];
 function valid(a,w){
- return Number.isInteger(a)&&[3,4,26].includes(w)&&a>=1&&a+w<=513&&!list.some(([b,v])=>a<b+v&&b<a+w);
+ return Number.isInteger(a)&&[3,4,14,26].includes(w)&&a>=1&&a+w<=513&&!list.some(([b,v])=>a<b+v&&b<a+w);
 }
 try{
  const saved=JSON.parse(localStorage.getItem('poultries.profiles')||'null');
  if(!Array.isArray(saved))throw Error();
  for(const [a,w] of saved)if(valid(a,w))list.push([a,w]);
-}catch{list=[[1,26]]}
+}catch{list=[[1,14],[15,14],[29,3],[32,3]]}
 function layout(save){
  list.sort((a,b)=>a[0]-b[0]);el('warning').textContent='';
+ if(save)el('result').textContent='Profils modifiés · synchronisation manuelle';
  if(save)try{localStorage.setItem('poultries.profiles',JSON.stringify(list))}catch{el('warning').textContent='Profils conservés pour cette session uniquement.'}
  el('fixtures').replaceChildren();views=[];
  list.forEach(([a,w],idx)=>{
-  const bar=w===26, box=document.createElement('section');
-  const n=bar?6:1, channels=w===3?'RGB':'RGBW';
-  box.innerHTML='<div class="device"><h3>'+(bar?'Stairville CLB5':w===3?'PAR RGB':'PAR RGBW')+' · '+pad(a,3)+' – '+pad(a+w-1,3)+'</h3><small></small><button class="remove">Retirer</button></div><div class="stage'+(bar?'':' single')+'"><svg class="rig" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="30" fill="url(#cross)"/><rect width="1000" height="6" fill="url(#steel)"/><rect y="27" width="1000" height="8" fill="url(#steel)"/></svg></div>';
+  const bar=w===26||w===14, box=document.createElement('section');
+  const n=w===14?4:bar?6:1, channels=(w===3||w===14)?'RGB':'RGBW';
+  box.innerHTML='<div class="device"><h3>'+(w===14?'Stairville CLB2.4':bar?'Stairville CLB5':w===3?'PAR RGB':'PAR RGBW')+' · '+pad(a,3)+' – '+pad(a+w-1,3)+'</h3><small></small><button class="remove">Retirer</button></div><div class="stage'+(bar?'':' single')+'"><svg class="rig" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="30" fill="url(#cross)"/><rect width="1000" height="6" fill="url(#steel)"/><rect y="27" width="1000" height="8" fill="url(#steel)"/></svg></div>';
   box.querySelector('button').onclick=()=>{list.splice(idx,1);layout(true)};
   const stage=box.querySelector('.stage'),cells=[], table=document.createElement('table');
   table.innerHTML='<thead><tr><th>DMX</th>'+Array.from({length:n},(_,i)=>'<th>Spot '+(i+1)+'</th>').join('')+'</tr></thead><tbody></tbody>';
@@ -413,7 +418,7 @@ function layout(save){
    return row;
   });
   for(let k=0;k<n;k++){
-   const j=bar?a+4*k:a-1,c=document.createElement('div');c.className='spot';
+   const j=bar?a+channels.length*k:a-1,c=document.createElement('div');c.className='spot';if(w===14)c.style.flexBasis='25%';
    c.innerHTML='<svg class="lamp" viewBox="0 0 80 90" style="color:#202631" aria-hidden="true"><use href="#head" width="80" height="90"/></svg><div class="light"><div class="cone"></div><div class="pool"></div></div><span><strong>Spot '+(k+1)+'</strong>'+pad(j+1,3)+'</span>';
    stage.append(c);
    cells.push([j,c.firstElementChild,c.querySelector('.light'),rows.map(row=>{const cell=row.insertCell();cell.textContent='—';return cell})]);
@@ -425,6 +430,38 @@ function layout(save){
  const next=list.reduce((n,[a,w])=>Math.max(n,a+w),1);
  el('addr').value=next>512?1:next;paint();
 }
+let patchVersion=null,previewSpots=[];
+async function readPatch(s,controlSignal){
+ if(patchVersion===s.patchId)return;
+ const res=await fetch('/api/patch',{cache:'no-store',signal:controlSignal});
+ if(!res.ok)throw Error();
+ const patch=await res.json();
+ previewSpots=patch.spots;patchVersion=s.patchId;
+ el('preview').replaceChildren();
+ for(const v of previewSpots){
+  const cell=document.createElement('span');
+  cell.style.cssText='display:inline-block;text-align:center;margin:5px;font-size:12px';
+  cell.innerHTML='<i style="display:block;border-radius:50%;width:22px;height:22px;border:1px solid #778899"></i>'+pad(v.r,3);
+  el('preview').append(cell);
+ }
+ if(!previewSpots.length)el('preview').textContent='Aucun spot configuré';
+}
+el('preset').onclick=()=>{
+ list=[[1,14],[15,14],[29,3],[32,3]];layout(true);
+};
+
+el('sync').onclick=async()=>{
+ const count=list.reduce((n,[a,w])=>n+(w===26?6:w===14?4:1),0);
+ if(count>16){el('result').textContent='Maximum 16 spots sur le boîtier';return}
+ const profiles=list.map(pair=>pair.join(':')).join(',')||'none';
+ el('sync').disabled=true;
+ try{
+  const res=await fetch('/screen',{method:'POST',headers:{'X-DMX-Screen':'1','Content-Type':'application/x-www-form-urlencoded'},body:'profiles='+encodeURIComponent(profiles)});
+  if(!res.ok)throw Error();
+  el('result').textContent=count+' pastille(s) enregistrée(s) sur le boîtier';
+ }catch{el('result').textContent='Envoi impossible. Vérifier la connexion.'}
+ finally{el('sync').disabled=false}
+};
 el('toggle').onclick=()=>{
  const form=el('add');form.hidden=!form.hidden;
  el('toggle').setAttribute('aria-expanded',String(!form.hidden));
@@ -438,11 +475,16 @@ el('add').onsubmit=e=>{
 };
 function paint(){
  if(!data)return;
+ previewSpots.forEach((v,i)=>{
+  const m=v.dimmer?data[v.dimmer-1]/255:1,W=v.w?data[v.w-1]:0;
+  const rgb=[data[v.r-1]+W,data[v.g-1]+W*.84,data[v.b-1]+W*.62].map(x=>Math.floor(Math.min(255,Math.floor(x))*m));
+  el('preview').children[i].firstElementChild.style.background='rgb('+rgb.join(',')+')';
+ });
  for(const {a,w,cells,label} of views){
-  const m=w===26?data[a-1]/255:1;
-  if(w===26)label.textContent='Intensité '+Math.round(m*100)+' % · Stroboscope '+data[a+24]+'/255';
+  const m=(w===26||w===14)?data[a-1]/255:1;
+  if(w===26||w===14)label.textContent='Intensité '+Math.round(m*100)+' % · Stroboscope '+data[a+w-2]+'/255';
   for(const [j,lamp,light,values] of cells){
-   const r=data[j],g=data[j+1],b=data[j+2],white=w===3?0:data[j+3];
+   const r=data[j],g=data[j+1],b=data[j+2],white=values.length===3?0:data[j+3];
    const rgb=[r+white,g+white*(w===26?.84:1),b+white*(w===26?.62:1)].map(x=>Math.min(x,255));
    const peak=Math.max(...rgb),power=peak*m/255;
    light.style.color='rgb('+rgb.map(x=>Math.round(x*255/(peak||1))).join(',')+')';
@@ -479,7 +521,7 @@ async function refresh(){
  const control=new AbortController(),timeout=setTimeout(()=>control.abort(),2500);
  try{
   const res=await fetch('/status?live=1',{cache:'no-store',signal:control.signal});
-  if(!res.ok)throw Error();render(await res.json());
+  if(!res.ok)throw Error();const status=await res.json();await readPatch(status,control.signal);render(status);
  }catch{
   el('notice').classList.remove('active');el('link').className='';el('link').textContent='Hors ligne · valeurs figées';
   el('activity').textContent='Connexion au XIAO interrompue';el('rate').textContent='—';
@@ -489,8 +531,183 @@ layout(false);refresh();
 </script></body></html>
 )WEB";
 
+// Canaux DMX numerotes de 1 a 512. Zero indique une fonction absente.
+struct Light { uint16_t r,g,b,w,dimmer; };
+struct Patch { Light spots[16]; };
+Patch currentPatch = {};
+String patchJson;
+uint32_t patchId = 0;
+
+bool validPatch(const Patch& p)
+{
+    bool end = false;
+    for (auto v : p.spots) {
+        if (!v.r && !v.g && !v.b && !v.w && !v.dimmer) { end = true; continue; }
+        if (end || !v.r || !v.g || !v.b) return false;
+        uint16_t channels[] = {v.r,v.g,v.b,v.w,v.dimmer};
+        for (int i=0;i<5;i++) {
+            if (channels[i]>512) return false;
+            for (int j=0;j<i;j++)
+                if (channels[i] && channels[i]==channels[j]) return false;
+        }
+    }
+    return true;
+}
+
+// Convertit les profils de la regie et de la version 1.9 en canaux explicites.
+bool addFixture(Patch& p, int& count, int& next, int a, int width)
+{
+    if (width!=3 && width!=4 && width!=14 && width!=26) return false;
+    int n = width==26 ? 6 : width==14 ? 4 : 1;
+    int stride = width==26 || width==4 ? 4 : 3;
+    if (a<next || a+width>513 || count+n>16) return false;
+    next = a+width;
+    for (int i=0;i<n;i++) {
+        int base = a+(n>1)+i*stride;
+        Light& v = p.spots[count++];
+        v.r=base; v.g=base+1; v.b=base+2;
+        v.w=stride==4 ? base+3 : 0;
+        v.dimmer=n>1 ? a : 0;
+    }
+    return true;
+}
+
+void publishPatch(const Patch& p)
+{
+    currentPatch=p;
+    patchJson="{\"universe\":0,\"spots\":[";
+    char line[90];
+    for (auto v : p.spots) {
+        if (!v.r) break;
+        snprintf(line,sizeof(line),"{\"r\":%u,\"g\":%u,\"b\":%u,\"w\":%u,\"dimmer\":%u}",v.r,v.g,v.b,v.w,v.dimmer);
+        if (!patchJson.endsWith("[")) patchJson+=',';
+        patchJson+=line;
+    }
+    patchJson+="]}";
+    ++patchId;
+}
+
+void loadDots()
+{
+    Patch p = {};
+    Preferences prefs;
+    if (prefs.begin("dmxscreen",true)) {
+        if (prefs.getBytesLength("patch2")==sizeof(p) &&
+            prefs.getBytes("patch2",&p,sizeof(p))==sizeof(p) && validPatch(p)) {
+            prefs.end();
+            publishPatch(p);
+            return;
+        }
+        uint16_t old[8][2] = {};
+        if (prefs.getBytesLength("dots")==sizeof(old) &&
+            prefs.getBytes("dots",old,sizeof(old))==sizeof(old)) {
+            p = {};
+            int count=0,next=1;
+            for (auto& pair : old)
+                if (pair[0] && !addFixture(p,count,next,pair[0],pair[1])) break;
+            prefs.end();
+            publishPatch(p);
+            return;
+        }
+        prefs.end();
+    }
+    p = {};
+    int count=0,next=1;
+    addFixture(p,count,next,1,14);
+    addFixture(p,count,next,15,14);
+    addFixture(p,count,next,29,3);
+    addFixture(p,count,next,32,3);
+    publishPatch(p);
+}
+
+void storePatch(const Patch& p)
+{
+    if (memcmp(&p,&currentPatch,sizeof(p))) {
+        Preferences prefs;
+        if (!prefs.begin("dmxscreen",false) || prefs.putBytes("patch2",&p,sizeof(p))!=sizeof(p)) {
+            server.send(500,"text/plain","Storage error");
+            return;
+        }
+        prefs.end();
+        publishPatch(p);
+    }
+    server.send(200,"application/json",patchJson);
+}
+
+void saveDots()
+{
+    Patch p = {};
+    String input=server.arg("profiles");
+    bool valid=server.hasHeader("X-DMX-Screen") && input.length()<=112;
+    int pos=0,count=0,next=1;
+    if (input!="none") while (valid) {
+        unsigned a,w;
+        int used=0;
+        if (sscanf(input.c_str()+pos,"%3u:%2u%n",&a,&w,&used)!=2 || !used ||
+            a>512 || w>26 || !addFixture(p,count,next,a,w)) {valid=false;break;}
+        pos+=used;
+        if (pos==input.length()) break;
+        if (input[pos++]!=',') valid=false;
+    }
+    if (!valid) {server.send(400,"text/plain","Invalid profiles");return;}
+    storePatch(p);
+}
+
+bool decodePatch(const cJSON* root, Patch& p)
+{
+    const cJSON* universe=cJSON_GetObjectItemCaseSensitive(root,"universe");
+    if (universe && (!cJSON_IsNumber(universe) || universe->valuedouble!=ARTNET_UNIVERSE)) return false;
+    const cJSON* spots=cJSON_GetObjectItemCaseSensitive(root,"spots");
+    if (!cJSON_IsArray(spots) || cJSON_GetArraySize(spots)>16) return false;
+    int i=0;
+    for (const cJSON* item=spots->child;item;item=item->next) {
+        if (!cJSON_IsObject(item)) return false;
+        Light& v=p.spots[i++];
+        const char* keys[]={"r","g","b","w","dimmer"};
+        uint16_t* values[]={&v.r,&v.g,&v.b,&v.w,&v.dimmer};
+        for (int j=0;j<5;j++) {
+            const cJSON* ch=cJSON_GetObjectItemCaseSensitive(item,keys[j]);
+            if (!ch && j>=3) continue;
+            if (!cJSON_IsNumber(ch) || ch->valueint<(j<3?1:0) ||
+                ch->valueint>512 || ch->valuedouble!=ch->valueint) return false;
+            *values[j]=ch->valueint;
+        }
+    }
+    return validPatch(p);
+}
+
+void receivePatch()
+{
+    String body=server.arg("plain");
+    if (body.length()>2048) {server.send(413,"text/plain","Max 2048 bytes");return;}
+    // Borne la recursion de cJSON sur la pile du serveur embarque.
+    int depth=0;
+    for (size_t i=0;i<body.length();i++) {
+        char c=body[i];
+        if (c=='[' || c=='{') ++depth;
+        if (c==']' || c=='}') --depth;
+        if (depth>3 || depth<0 || c=='\\' || c==0) {
+            server.send(400,"text/plain","Invalid structure");return;
+        }
+    }
+    Patch p={};
+    cJSON* root=cJSON_ParseWithOpts(body.c_str(),nullptr,true);
+    bool valid=cJSON_IsObject(root) && decodePatch(root,p);
+    cJSON_Delete(root);
+    if (!valid) {server.send(400,"text/plain","Invalid DMX patch");return;}
+    storePatch(p);
+}
+
 void configureHttpServer()
 {
+    const char* headers[] = {"X-DMX-Screen"};
+    server.collectHeaders(headers,1);
+    server.on("/screen", HTTP_POST, saveDots);
+    server.on("/api/patch", HTTP_POST, receivePatch);
+    server.on("/api/patch", HTTP_GET, [](){
+        server.sendHeader("Cache-Control","no-store");
+        server.send(200,"application/json",patchJson);
+    });
     server.on("/", HTTP_GET, []() {
         server.sendHeader("Cache-Control", "no-store");
         server.send_P(200, "text/html; charset=utf-8", dashboard);
@@ -555,6 +772,7 @@ void configureHttpServer()
 
         json += active ? "true" : "false";
 
+        json += ",\"patchId\":"; json += String(patchId);
         json += ",\"dmxStarted\":"; json += txStarted ? "true" : "false";
         json += ",\"dmxOutput\":"; json += txRate > 0 ? "true" : "false";
         json += ",\"dmxFps\":"; json += String(txRate, 1);
@@ -652,7 +870,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x02;
+    reply[17] = 0x08;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;
@@ -928,7 +1146,7 @@ void updateMonitor()
             break;
         }
         // CLB en mode 26 : master, six groupes RGBW, stroboscope.
-        
+
         if (!spot && !firstReport && !memcmp(displayed+i, snapshot+i, width)) {
             nextChannel += width;
             continue;
@@ -1128,6 +1346,7 @@ void setup()
         ));
     }
 
+    loadDots();
     configureHttpServer();
 
     udpStarted = udp.begin(ARTNET_PORT) != 0;
@@ -1196,8 +1415,3 @@ void loop()
 
     delay(1);
 }
-
-
-
-
-

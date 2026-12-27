@@ -1,6 +1,14 @@
 # The Poultries DMX
 
-Contrôleurs Wi-Fi Art-Net pour éclairage DMX. La version [LilyGo TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) est indépendante de [celle du XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino). Les dossiers sketch_dec21a et sketch_dec21b contiennent les versions ESP8266.
+Les trois sketches actifs sont indépendants. Choisir le fichier du dossier correspondant à la carte. Le projet A et la copie historique de B imbriquée dans le dossier XIAO restent inchangés.
+
+| Carte | Version | Sortie DMX vers DI du MAX485 |
+|---|---|---|
+| [ESP8266 B](sketch_dec21b/sketch_dec21b.ino) | 1.2.0 | GPIO 2 (TX1) |
+| [XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino) | 1.8.0 | D6 (GPIO 43) |
+| [TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) | 1.10.0 | GPIO 27 |
+
+Tous reçoivent Art-Net sur l’univers 0, arbitrent les commandes par IP, transmettent les 512 canaux DMX et proposent la régie web avec CLB5, CLB2.4, RGB et RGBW. Seul le TTGO possède un écran physique. La ligne des pastilles web des autres cartes affiche le plan partagé, indépendant des fiches locales de chaque navigateur. Donner des SSID distincts aux appareils utilisés ensemble.
 
 ## Installation Arduino
 
@@ -9,7 +17,13 @@ Contrôleurs Wi-Fi Art-Net pour éclairage DMX. La version [LilyGo TTGO T-Displa
 3. Ouvrir le fichier .ino dans Arduino IDE. Pour la version S3, sélectionner XIAO_ESP32S3 avec USB CDC On Boot activé (compilation vérifiée avec Espressif 3.3.12).
 4. Téléverser, rejoindre le réseau Poultries-DMX, puis ouvrir [la régie locale](http://192.168.4.1/).
 
-## XIAO ESP32-S3 · version 1.7.0
+## ESP8266 B · version 1.2.0
+
+- Installer ESP8266 3.1.2 et ArduinoJson 6.21.5. Le profil de compilation de référence est Generic ESP8266 Module. Adapter le profil et la taille de flash au matériel avant téléversement.
+- La sortie série DMX utilise GPIO 2 (UART1) et le moniteur série UART0 à 115200 bauds reste actif. Ne pas forcer GPIO 2 à zéro au démarrage. Sur les cartes où la LED intégrée partage GPIO 2, son activité suit le signal série. Le voyant web reste indépendant.
+- Le plan partagé utilise le secteur EEPROM Arduino. La boucle remplit la FIFO entre les traitements réseau. La cible de 40 trames/s peut varier sous charge. Vérifier la cadence, le câblage et les temporisations sur le matériel.
+
+## XIAO ESP32-S3 · version 1.8.0
 
 - Réception Art-Net sur le port UDP 6454, univers 0. La dernière source qui modifie les valeurs prend la main.
 - Sortie DMX512 sur D6 (GPIO 43) vers DI du MAX485, 40 trames/s ciblées. Validation électrique sur projecteurs à réaliser.
@@ -23,14 +37,24 @@ Contrôleurs Wi-Fi Art-Net pour éclairage DMX. La version [LilyGo TTGO T-Displa
 - Les deux vues affichent le même plan de 0 à 16 spots. GPIO 35 bascule entre les diagnostics et la grille des couleurs avec adresse du rouge. Les valeurs sont simulées, sans retour des appareils.
 - Sur la page web, **+ Ajouter** puis **Remplacer par 2 CLB2.4 + 2 PAR** prépare les barres en mode 14 canaux aux adresses 001 et 015 et les PAR RGB en 029 et 032. **Afficher sur le TTGO** enregistre ce plan dans le boîtier. Les anciens réglages sont conservés à la mise à jour. La rangée « Écran TTGO » reflète le plan partagé, les fiches détaillées restent locales au navigateur.
 
-### Synchroniser une application Art-Net
+## Synchroniser une application Art-Net avec les trois cartes
+
+Dans la page web, le bouton **+ Ajouter** propose le préréglage des dix spots. Valider avec **Enregistrer sur le boîtier** (ou **Afficher sur le TTGO**). Sans configuration enregistrée, le plan initial utilise deux CLB2.4 aux adresses 001 et 015 et deux PAR RGB aux adresses 029 et 032.
 
 Envoyer un POST JSON (Content-Type application/json) à http://192.168.4.1/api/patch à la sélection du scénario, uniquement si le plan change. Exemple complet dans [patch-10.json](TTGO_T_Display/patch-10.json). GET à la même adresse renvoie le plan actif. Le dernier envoi valide est mémorisé après redémarrage, indépendamment de la priorité Art-Net. Ce réglage ne pilote aucun canal et ne modifie pas les trames UDP.
 
 Format minimal pour un spot : `{"universe":0,"spots":[{"r":2,"g":3,"b":4,"dimmer":1}]}`. Numéros absolus de 1 à 512, r/g/b obligatoires, w et dimmer facultatifs (0 si absents). Ordre du tableau conservé, gradateur partageable entre spots. Maximum 16, liste vide pour masquer les pastilles. Réponse 200 avec le plan, 400 si invalide, 413 au-delà de 2048 octets. Utiliser uniquement les champs numériques décrits, sans chaînes échappées. La régie manuelle reste disponible sans modification de l’application.
 - Validation de l’écran, du bouton et du signal DMX sur matériel à effectuer.
 
-## Historique des versions
+## Archives et historique des versions
+
+- [Avant alignement](https://github.com/Kringer/MusicManuLumiereDMXESP/tree/archive/avant-alignement-7a76db7) — ESP8266 B 1.1.0, XIAO 1.7.0, TTGO 1.10.0.
+- Les archives Git excluent les mots de passe. Conserver une copie privée de wifi_local.h pour chaque carte.
+
+### 1.8.0 XIAO et 1.2.0 ESP8266 B
+
+Alignement sur les profils web, le préréglage de dix spots et l’API de configuration du TTGO 1.10.0. Ajout sur B de l’arbitrage entre huit sources, des diagnostics web et série et de la sortie DMX continue. Aucune modification du sketch TTGO.
+
 
 ### 1.10.0 — LilyGo TTGO T-Display
 
