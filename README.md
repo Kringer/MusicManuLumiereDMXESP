@@ -6,7 +6,7 @@ Les trois sketches actifs sont indépendants. Choisir le fichier du dossier corr
 |---|---|---|
 | [ESP8266 B](sketch_dec21b/sketch_dec21b.ino) | 1.2.0 | GPIO 2 (TX1) |
 | [XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino) | 1.8.0 | D6 (GPIO 43) |
-| [TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) | 1.11.0 | GPIO 27 |
+| [TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) | 1.12.0 | GPIO 27 |
 
 Tous reçoivent Art-Net sur l’univers 0, arbitrent les commandes par IP, transmettent les 512 canaux DMX et proposent la régie web avec CLB5, CLB2.4, RGB et RGBW. Seul le TTGO possède un écran physique. La ligne des pastilles web des autres cartes affiche le plan partagé, indépendant des fiches locales de chaque navigateur. Donner des SSID distincts aux appareils utilisés ensemble.
 
@@ -29,13 +29,15 @@ Tous reçoivent Art-Net sur l’univers 0, arbitrent les commandes par IP, trans
 - Sortie DMX512 sur D6 (GPIO 43) vers DI du MAX485, 40 trames/s ciblées. Validation électrique sur projecteurs à réaliser.
 - [Aperçu HTML](sketch_dec21c-esp32s3/Apercu-DMX.html) à ouvrir localement pour voir une simulation.
 
-## LilyGo TTGO T-Display V1.1 · version 1.11.0
+## LilyGo TTGO T-Display V1.1 · version 1.12.0
 
 - Sketch autonome dans TTGO_T_Display. Suivre les étapes Wi-Fi ci-dessus dans ce dossier. Le réseau utilise le même nom que le XIAO. Pour utiliser les deux boîtiers ensemble, donner un SSID distinct à chacun.
 - Choisir **LilyGo T-Display** (ESP32 classique, écran ST7789 135 × 240, hors S3) avec Espressif 3.3.12. Installer Adafruit ST7735 and ST7789 Library 1.12.0, Adafruit GFX Library 2.0.1 et Adafruit BusIO 1.17.4.
 - Sortie DMX UART1 sur **GPIO 27** vers DI du MAX485. Relier les masses, alimenter le MAX485 en 5 V, mettre DE et /RE au niveau haut et laisser RO déconnecté. Le moniteur série UART0 à 115200 bauds reste activé car le pont USB ne signale pas son ouverture.
 - Chaque pression sur GPIO 35 passe du diagnostic à la grille des couleurs, puis aux clients Wi-Fi et revient au diagnostic. Les deux premières vues utilisent le même plan de 0 à 16 spots. La grille affiche les adresses du rouge. Les valeurs sont simulées, sans retour des appareils.
 - Sur la page web, **+ Ajouter** puis **Remplacer par 2 CLB2.4 + 2 PAR** prépare les barres en mode 14 canaux aux adresses 001 et 015 et les PAR RGB en 029 et 032. **Afficher sur le TTGO** enregistre ce plan dans le boîtier. Les anciens réglages sont conservés à la mise à jour. La rangée « Écran TTGO » reflète le plan partagé, les fiches détaillées restent locales au navigateur.
+
+**Tout retirer** puis **Confirmer le retrait** vide les profils de ce navigateur et les pastilles du TTGO, même après redémarrage. Le Wi-Fi et la sortie DMX restent inchangés. Pour deux PAR RGB, ajouter les adresses 001 et 004 puis cliquer sur **Afficher sur le TTGO**. Une application peut ensuite remplacer les pastilles via /api/patch.
 
 La troisième page affiche jusqu’à quatre appareils et le canal Wi-Fi. Une fois par seconde, elle consulte les stations associées et les adresses DHCP. Si une IP manque, les deux derniers octets de l’adresse MAC permettent de distinguer les appareils. Le signal est indiqué en dBm et par des barres. « Priorite » désigne la source qui a la main, « Art-Net » une autre source ArtDmx vue depuis moins de 15 secondes et « Wi-Fi » un appareil sans source identifiée. Ces indications ne permettent pas de reconnaître le rôle Android. Aucun contenu échangé entre clients n’est lu.
 
@@ -52,6 +54,10 @@ Format minimal pour un spot : `{"universe":0,"spots":[{"r":2,"g":3,"b":4,"dimmer
 
 - [Avant alignement](https://github.com/Kringer/MusicManuLumiereDMXESP/tree/archive/avant-alignement-7a76db7) — ESP8266 B 1.1.0, XIAO 1.7.0, TTGO 1.10.0.
 - Les archives Git excluent les mots de passe. Conserver une copie privée de wifi_local.h pour chaque carte.
+
+### 1.12.0 — LilyGo TTGO T-Display
+
+Retrait en une opération de tous les profils locaux et des pastilles du TTGO, avec confirmation. Le diagnostic indique « 0 spot » quand le plan est vide.
 
 ### 1.11.0 — LilyGo TTGO T-Display
 

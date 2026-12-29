@@ -24,7 +24,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-TTGO";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.11.0";
+const char* firmwareVersion = "1.12.0";
 
 
 const uint16_t ARTNET_PORT = 6454;
@@ -389,7 +389,11 @@ header,.title{gap:4px}header{padding:14px 0}.notice{font-size:13px;padding:9px}
 <small>Profils enregistrés dans ce navigateur uniquement. Aucun ordre envoyé aux projecteurs.</small></form>
 <p id="warning" role="alert"></p>
 <div id="fixtures"></div>
-<div class="row"><button id="sync">Afficher sur le TTGO</button><small id="result" role="status">16 spots maximum, par adresse DMX</small></div>
+<div class="row"><button id="sync">Afficher sur le TTGO</button><button id="clearAll">Tout retirer</button><small id="result" role="status">16 spots maximum, par adresse DMX</small></div>
+<div id="confirmClear" hidden>
+ <p>Retirer tous les projecteurs de ce navigateur et toutes les pastilles du TTGO ? Les lumières resteront inchangées.</p>
+ <div class="row"><button id="cancelClear">Annuler</button><button id="acceptClear" style="color:#ff998e">Confirmer le retrait</button></div>
+</div>
 <div class="row info"><small><i id="led"></i><span id="mode">LED</span></small><small>Aperçu DMX · Stroboscope sans flash</small><small id="usb"></small></div>
 <details id="channels"><summary>512 canaux DMX</summary><code id="raw"></code></details>
 <footer><span id="version"></span><a href="/status">Données JSON</a></footer>
@@ -456,18 +460,30 @@ el('preset').onclick=()=>{
  list=[[1,14],[15,14],[29,3],[32,3]];layout(true);
 };
 
-el('sync').onclick=async()=>{
- const count=list.reduce((n,[a,w])=>n+(w===26?6:w===14?4:1),0);
+el('clearAll').onclick=()=>{el('confirmClear').hidden=false};
+el('cancelClear').onclick=()=>{el('confirmClear').hidden=true};
+el('acceptClear').onclick=()=>saveScreen(true);
+el('sync').onclick=()=>saveScreen(false);
+async function saveScreen(clear){
+ el('confirmClear').hidden=true;
+ const items=clear?[]:list;
+ const count=items.reduce((n,[a,w])=>n+(w===26?6:w===14?4:1),0);
  if(count>16){el('result').textContent='Maximum 16 spots sur le TTGO';return}
- const profiles=list.map(pair=>pair.join(':')).join(',')||'none';
- el('sync').disabled=true;
+ const profiles=items.map(pair=>pair.join(':')).join(',')||'none';
+ const controls=document.querySelectorAll('#sync,#clearAll,#fixtures button,#preset,button[type=submit]');
+ controls.forEach(b=>b.disabled=true);
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),5000);
  try{
-  const res=await fetch('/screen',{method:'POST',headers:{'X-DMX-Screen':'1','Content-Type':'application/x-www-form-urlencoded'},body:'profiles='+encodeURIComponent(profiles)});
+  const res=await fetch('/screen',{method:'POST',signal:controller.signal,headers:{'X-DMX-Screen':'1','Content-Type':'application/x-www-form-urlencoded'},body:'profiles='+encodeURIComponent(profiles)});
   if(!res.ok)throw Error();
-  el('result').textContent=count+' pastille(s) enregistrée(s) sur le TTGO';
- }catch{el('result').textContent='Envoi impossible. Vérifier la connexion.'}
- finally{el('sync').disabled=false}
-};
+  if(clear){
+   list=[];layout(true);
+   el('result').textContent='Projecteurs retirés · 0 pastille sur le TTGO';
+  }else el('result').textContent=count+' pastille(s) enregistrée(s) sur le TTGO';
+ }catch{el('result').textContent='Enregistrement non confirmé. Vérifier la connexion et réessayer.'}
+ finally{clearTimeout(timer);controls.forEach(b=>b.disabled=false)}
+}
 el('toggle').onclick=()=>{
  const form=el('add');form.hidden=!form.hidden;
  el('toggle').setAttribute('aria-expanded',String(!form.hidden));
@@ -876,7 +892,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x0B;
+    reply[17] = 0x0C;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;
@@ -1350,6 +1366,7 @@ int spotCount()
 void drawDots()
 {
     int count=spotCount();
+    if (!count) { screenRow(115,"0 spot - Configurer via la page web",0xFDC6,1); return; }
     band.fillScreen(0x0862);
     if (count) {
         int step=min(30,232/count), radius=min(8,(step-3)/2);
