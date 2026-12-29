@@ -1,4 +1,6 @@
 #include <WiFi.h>
+#include <esp_wifi.h>
+#include <esp_wifi_ap_get_sta_list.h>
 #include <WebServer.h>
 #include <WiFiUdp.h>
 #include <driver/uart.h>
@@ -19,7 +21,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-DMX-01";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.8.0";
+const char* firmwareVersion = "1.9.0";
 constexpr uint8_t STATUS_LED_PIN = 21;
 
 const uint16_t ARTNET_PORT = 6454;
@@ -375,7 +377,7 @@ header,.title{gap:4px}header{padding:14px 0}.notice{font-size:13px;padding:9px}
 <div>Appareils Wi-Fi <b id="clients">—</b></div><div>IP prioritaire <b id="ip">—</b></div>
 <div>Art-Net <b id="rate">—</b></div><div>Durée <b id="time">—</b></div></div>
 <div class="notice" id="notice"><div class="row"><strong id="activity">En attente du XIAO</strong><span id="count"></span></div><div id="source"></div></div>
-<p>Plan du boîtier · adresses du rouge</p><div id="preview"></div><div class="title"><h2>Projecteurs</h2><button class="primary" id="toggle" aria-expanded="false" aria-controls="add">+ Ajouter</button></div>
+<details><summary>Appareils Wi-Fi connectés</summary><div id="stations" style="white-space:pre-wrap;line-height:2;font-variant-numeric:tabular-nums"></div></details><p>Plan du boîtier · adresses du rouge</p><div id="preview"></div><div class="title"><h2>Projecteurs</h2><button class="primary" id="toggle" aria-expanded="false" aria-controls="add">+ Ajouter</button></div>
 <form id="add" hidden>
 <label>Profil<select id="type"><option value="14">Stairville CLB2.4 · 14 canaux</option><option value="26">Stairville CLB5 · 26 canaux</option><option value="3">PAR RGB · 3 canaux</option><option value="4">PAR RGBW · 4 canaux</option></select></label>
 <label>Adresse<input type="number" id="addr" min="1" max="512" value="27" required></label>
@@ -383,7 +385,11 @@ header,.title{gap:4px}header{padding:14px 0}.notice{font-size:13px;padding:9px}
 <small>Profils enregistrés dans ce navigateur uniquement. Aucun ordre envoyé aux projecteurs.</small></form>
 <p id="warning" role="alert"></p>
 <div id="fixtures"></div>
-<div class="row"><button id="sync">Enregistrer sur le boîtier</button><small id="result" role="status">16 spots maximum, par adresse DMX</small></div>
+<div class="row"><button id="sync">Enregistrer sur le boîtier</button><button id="clearAll">Tout retirer</button><small id="result" role="status">16 spots maximum, par adresse DMX</small></div>
+<div id="confirmClear" hidden>
+ <p>Retirer tous les projecteurs de ce navigateur et toutes les pastilles du XIAO ? Les lumières resteront inchangées.</p>
+ <div class="row"><button id="cancelClear">Annuler</button><button id="acceptClear" style="color:#ff998e">Confirmer le retrait</button></div>
+</div>
 <div class="row info"><small><i id="led"></i><span id="mode">LED</span></small><small>Aperçu DMX · Stroboscope sans flash</small><small id="usb"></small></div>
 <details id="channels"><summary>512 canaux DMX</summary><code id="raw"></code></details>
 <footer><span id="version"></span><a href="/status">Données JSON</a></footer>
@@ -450,18 +456,30 @@ el('preset').onclick=()=>{
  list=[[1,14],[15,14],[29,3],[32,3]];layout(true);
 };
 
-el('sync').onclick=async()=>{
- const count=list.reduce((n,[a,w])=>n+(w===26?6:w===14?4:1),0);
- if(count>16){el('result').textContent='Maximum 16 spots sur le boîtier';return}
- const profiles=list.map(pair=>pair.join(':')).join(',')||'none';
- el('sync').disabled=true;
+el('clearAll').onclick=()=>{el('confirmClear').hidden=false};
+el('cancelClear').onclick=()=>{el('confirmClear').hidden=true};
+el('acceptClear').onclick=()=>saveScreen(true);
+el('sync').onclick=()=>saveScreen(false);
+async function saveScreen(clear){
+ el('confirmClear').hidden=true;
+ const items=clear?[]:list;
+ const count=items.reduce((n,[a,w])=>n+(w===26?6:w===14?4:1),0);
+ if(count>16){el('result').textContent='Maximum 16 spots sur le XIAO';return}
+ const profiles=items.map(pair=>pair.join(':')).join(',')||'none';
+ const controls=document.querySelectorAll('#sync,#clearAll,#fixtures button,#preset,button[type=submit]');
+ controls.forEach(b=>b.disabled=true);
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),5000);
  try{
-  const res=await fetch('/screen',{method:'POST',headers:{'X-DMX-Screen':'1','Content-Type':'application/x-www-form-urlencoded'},body:'profiles='+encodeURIComponent(profiles)});
+  const res=await fetch('/screen',{method:'POST',signal:controller.signal,headers:{'X-DMX-Screen':'1','Content-Type':'application/x-www-form-urlencoded'},body:'profiles='+encodeURIComponent(profiles)});
   if(!res.ok)throw Error();
-  el('result').textContent=count+' pastille(s) enregistrée(s) sur le boîtier';
- }catch{el('result').textContent='Envoi impossible. Vérifier la connexion.'}
- finally{el('sync').disabled=false}
-};
+  if(clear){
+   list=[];layout(true);
+   el('result').textContent='Projecteurs retirés · 0 pastille sur le XIAO';
+  }else el('result').textContent=count+' pastille(s) enregistrée(s) sur le XIAO';
+ }catch{el('result').textContent='Enregistrement non confirmé. Vérifier la connexion et réessayer.'}
+ finally{clearTimeout(timer);controls.forEach(b=>b.disabled=false)}
+}
 el('toggle').onclick=()=>{
  const form=el('add');form.hidden=!form.hidden;
  el('toggle').setAttribute('aria-expanded',String(!form.hidden));
@@ -498,7 +516,20 @@ function paint(){
  if(el('channels').open)el('raw').textContent=Array.from({length:64},(_,i)=>pad(i*8+1,3)+' │ '+data.slice(i*8,i*8+8).map(x=>pad(x,3)).join('  ')).join('\n');
 }
 el('channels').ontoggle=paint;
+function showStations(s){
+ const box=el('stations');
+ if(!s.stations){box.textContent='Liste indisponible';return}
+ const rows=s.stations.map(({ip,rssi,artnet},i)=>{
+  const role=ip&&ip===s.priorityIp?'Priorité':artnet?'Art-Net':'Wi-Fi';
+  const n=rssi>=-55?4:rssi>=-67?3:rssi>=-75?2:1;
+  const signal=rssi<0&&rssi>-127?rssi+' dBm  '+'▂▄▆█'.slice(0,n):'Signal inconnu';
+  return [ip||'Appareil '+(i+1)+' · IP inconnue',role,signal].join('   ·   ');
+ });
+ const text=rows.join('\n')||'Aucun appareil connecté';
+ if(box.textContent!==text)box.textContent=text;
+}
 function render(s){
+ showStations(s);
  if(!/^[a-f0-9]{1024}$/i.test(s.dmx))throw Error();
  data=s.dmx.match(/../g).map(x=>parseInt(x,16));
  el('link').className=s.wifi?'live':'';el('link').textContent=s.wifi?'● Wi-Fi connecté':'Wi-Fi indisponible';
@@ -698,6 +729,47 @@ void receivePatch()
     storePatch(p);
 }
 
+void appendStations(String& json)
+{
+    // Interroger le DHCP au plus une fois par seconde, même avec plusieurs navigateurs.
+    static wifi_sta_list_t stations;
+    static wifi_sta_mac_ip_list_t leases;
+    static uint32_t last = 0;
+    static bool sampled = false, ready = false;
+    uint32_t now = millis();
+    if (!sampled || now-last >= 1000) {
+        sampled = true;
+        last = now;
+        ready = wifiStarted && esp_wifi_ap_get_sta_list(&stations)==ESP_OK;
+        if (!ready || !stations.num || esp_wifi_ap_get_sta_list_with_ip(&stations,&leases)!=ESP_OK)
+            leases.num = 0;
+    }
+    json += ",\"stations\":";
+    if (!ready) { json += "null"; return; }
+    json += '[';
+    for (int i=0;i<stations.num;i++) {
+        const auto& sta = stations.sta[i];
+        uint32_t addr = 0;
+        for (int j=0;j<leases.num;j++) {
+            if (!memcmp(sta.mac,leases.sta[j].mac,6)) {
+                addr = leases.sta[j].ip.addr;
+                break;
+            }
+        }
+        IPAddress ip(addr);
+        bool active = false;
+        if (addr) for (const auto& source : sources)
+            if (source.length && source.ip==ip) { active=true; break; }
+        if (i) json += ',';
+        json += "{\"ip\":\"";
+        if (addr) json += ip.toString();
+        json += "\",\"rssi\":";
+        json += String(int(sta.rssi));
+        json += active ? ",\"artnet\":true}" : ",\"artnet\":false}";
+    }
+    json += ']';
+}
+
 void configureHttpServer()
 {
     const char* headers[] = {"X-DMX-Screen"};
@@ -716,7 +788,7 @@ void configureHttpServer()
     server.on("/status", HTTP_GET, []() {
         const bool live = server.hasArg("live");
         String json;
-        json.reserve(live ? 2100 : 1050);
+        json.reserve(live ? 2500 : 1050);
         json = "{";
 
         json += "\"name\":\"";
@@ -739,6 +811,7 @@ void configureHttpServer()
 
         json += ",\"clients\":";
         json += String(WiFi.softAPgetStationNum());
+        if (live) appendStations(json);
 
         json += ",\"packets\":";
         json += String(packetCount);
@@ -870,7 +943,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x08;
+    reply[17] = 0x09;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;

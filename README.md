@@ -5,7 +5,7 @@ Les trois sketches actifs sont indépendants. Choisir le fichier du dossier corr
 | Carte | Version | Sortie DMX vers DI du MAX485 |
 |---|---|---|
 | [ESP8266 B](sketch_dec21b/sketch_dec21b.ino) | 1.2.0 | GPIO 2 (TX1) |
-| [XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino) | 1.8.0 | D6 (GPIO 43) |
+| [XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino) | 1.9.0 | D6 (GPIO 43) |
 | [TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) | 1.12.0 | GPIO 27 |
 
 Tous reçoivent Art-Net sur l’univers 0, arbitrent les commandes par IP, transmettent les 512 canaux DMX et proposent la régie web avec CLB5, CLB2.4, RGB et RGBW. Seul le TTGO possède un écran physique. La ligne des pastilles web des autres cartes affiche le plan partagé, indépendant des fiches locales de chaque navigateur. Donner des SSID distincts aux appareils utilisés ensemble.
@@ -23,7 +23,9 @@ Tous reçoivent Art-Net sur l’univers 0, arbitrent les commandes par IP, trans
 - La sortie série DMX utilise GPIO 2 (UART1) et le moniteur série UART0 à 115200 bauds reste actif. Ne pas forcer GPIO 2 à zéro au démarrage. Sur les cartes où la LED intégrée partage GPIO 2, son activité suit le signal série. Le voyant web reste indépendant.
 - Le plan partagé utilise le secteur EEPROM Arduino. La boucle remplit la FIFO entre les traitements réseau. La cible de 40 trames/s peut varier sous charge. Vérifier la cadence, le câblage et les temporisations sur le matériel.
 
-## XIAO ESP32-S3 · version 1.8.0
+## XIAO ESP32-S3 · version 1.9.0
+
+Dans le statut du boîtier, ouvrir **Appareils Wi-Fi connectés** pour voir les IP connues, le signal en dBm et les barres de réception. La liste se rafraîchit chaque seconde. **Priorité** indique la source qui pilote les lumières, **Art-Net** une autre source récente et **Wi-Fi** les autres appareils. **Tout retirer** puis **Confirmer le retrait** efface les profils de ce navigateur et le plan du XIAO sans modifier la sortie DMX ni le réseau.
 
 - Réception Art-Net sur le port UDP 6454, univers 0. La dernière source qui modifie les valeurs prend la main.
 - Sortie DMX512 sur D6 (GPIO 43) vers DI du MAX485, 40 trames/s ciblées. Validation électrique sur projecteurs à réaliser.
@@ -54,6 +56,10 @@ Format minimal pour un spot : `{"universe":0,"spots":[{"r":2,"g":3,"b":4,"dimmer
 
 - [Avant alignement](https://github.com/Kringer/MusicManuLumiereDMXESP/tree/archive/avant-alignement-7a76db7) — ESP8266 B 1.1.0, XIAO 1.7.0, TTGO 1.10.0.
 - Les archives Git excluent les mots de passe. Conserver une copie privée de wifi_local.h pour chaque carte.
+
+### 1.9.0 — XIAO ESP32-S3
+
+Liste des clients Wi-Fi avec signal et activité Art-Net dans la page web, et retrait groupé des projecteurs avec confirmation.
 
 ### 1.12.0 — LilyGo TTGO T-Display
 
