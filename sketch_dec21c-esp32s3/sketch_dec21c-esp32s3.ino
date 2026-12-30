@@ -21,7 +21,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-DMX-01";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.12.0";
+const char* firmwareVersion = "1.13.0";
 constexpr uint8_t STATUS_LED_PIN = 21;
 
 const uint16_t ARTNET_PORT = 6454;
@@ -462,7 +462,7 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 #history h3{margin-bottom:5px}
 #coverage,#history article,#history small{font-size:13px;color:var(--dim)}
 .period{display:flex;gap:4px}
-.period button{padding:7px 15px}
+.period button{padding:7px 10px}
 .period [aria-pressed=true]{background:#244846;border-color:#76dfcc;color:#acffea}
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 .metrics article{padding:12px 8px;border-radius:12px;border:1px solid var(--line);background:#131e30}
@@ -535,7 +535,7 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 </section><footer><span id="version"></span><a href="/status">Données JSON</a></footer>
 </div>
 <div role="tabpanel" id="history" aria-labelledby="historyTab" hidden>
-<div class="row"><h2>Statistiques</h2><div class="period"><button id="minute" aria-pressed="true">1 min</button><button id="hour" aria-pressed="false">1 h</button></div></div>
+<div class="row"><h2>Statistiques</h2><div class="period"><button id="minute" aria-pressed="true">1 min</button><button id="hour" aria-pressed="false">1 h</button><button id="day" aria-pressed="false">24 h</button></div></div>
 <p id="coverage"></p>
 <div class="metrics">
 <article>Scène allumée<b id="litTime">—</b></article>
@@ -552,7 +552,7 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 <details><summary>Comment lire ces chiffres ?</summary>
 <p>Une mesure par seconde tant que la page reste visible et connectée. Les valeurs DMX retenues comptent aussi quand la dernière couleur reste fixe. La scène est variable si une famille de couleur change ou si un spot s’allume ou s’éteint entre deux mesures consécutives.</p>
 <p>Les effets rapides peuvent passer entre deux mesures. Le nom des effets et l’état physique des lampes sont inconnus. Les compteurs de trames portent sur les intervalles suivis sans interruption.</p>
-<p>Historique local limité à une heure, effacé au rechargement, au redémarrage détecté ou au changement des profils locaux.</p></details>
+<p>Historique local sur 24 h (1 440 minutes, minute en cours comprise), effacé au rechargement, au redémarrage détecté ou au changement des profils locaux.</p></details>
 </div>
 </main>
 
@@ -597,6 +597,35 @@ function resetHistory(){
  const size=views.reduce((n,v)=>n+v.cells.length,0);
  logBook={size,colors:new Uint8Array(capacitySeconds*size),times:new Uint32Array(capacitySeconds),
   counters:Array.from({length:3},()=>new Uint32Array(capacitySeconds)),last:0,uptime:-1};
+ // 1 440 cases de synthèse, la minute en cours comprise.
+ const width=views.length+families.length+8;
+ logBook.day=new Uint32Array(1440*width);
+ logBook.width=width;
+}
+function addMinute(log,sec,slot,prev){
+ const minute=Math.floor(sec/60),base=minute%1440*log.width,d=log.day;
+ if(d[base]!==minute){
+  d.fill(0,base,base+log.width);
+  d[base]=minute;
+ }
+ d[base+1]++;
+ const continuous=log.times[prev]===sec-1;
+ let k=0,any=false,different=false;
+ for(let i=0;i<views.length;i++){
+  let active=false;
+  for(let j=0;j<views[i].cells.length;j++,k++){
+   const c=log.colors[slot*log.size+k];
+   if(c){d[base+8+c]++;active=true}
+   if(continuous&&c!==log.colors[prev*log.size+k])different=true;
+  }
+  if(active){d[base+8+families.length+i]++;any=true}
+ }
+ if(any)d[base+2]++;
+ if(different)d[base+3]++;
+ if(continuous){
+  d[base+4]++;
+  for(let i=0;i<3;i++)d[base+5+i]+=Math.max(0,log.counters[i][slot]-log.counters[i][prev]);
+ }
 }
 function family(r,g,b){
  const peak=Math.max(r,g,b),delta=peak-Math.min(r,g,b);
@@ -622,8 +651,10 @@ function sampleHistory(s,sec=Math.floor(Date.now()/1000)){
    log.colors[offset++]=family(channel(0,1),channel(1,w===26?.84:1),channel(2,w===26?.62:1));
   }
  }
+ addMinute(log,sec,slot,(slot+capacitySeconds-1)%capacitySeconds);
 }
 function duration(n){
+ if(n>=3600)return Math.floor(n/3600)+' h '+pad(Math.floor(n/60)%60)+' min';
  return n<60?n+' s':Math.floor(n/60)+' min '+pad(n%60)+' s';
 }
 function bars(id,rows,empty){
@@ -644,7 +675,16 @@ function showHistory(now=Math.floor(Date.now()/1000)){
  if(el('history').hidden)return;
  const log=logBook,hits=views.map(()=>0),colors=families.map(()=>0),totals=[0,0,0];
  let samples=0,lit=0,changed=0,intervals=0,on=0,previous=-1;
- for(let t=now-period+1;t<=now;t++){
+ if(period===86400){
+  const minute=Math.floor(now/60),d=log.day;
+  for(let base=0;base<d.length;base+=log.width){
+   if(d[base]<=minute-1440||d[base]>minute)continue;
+   samples+=d[base+1];lit+=d[base+2];changed+=d[base+3];intervals+=d[base+4];
+   for(let i=0;i<3;i++)totals[i]+=d[base+5+i];
+   for(let i=1;i<colors.length;i++){colors[i]+=d[base+8+i];on+=d[base+8+i]}
+   for(let i=0;i<hits.length;i++)hits[i]+=d[base+8+colors.length+i];
+  }
+ }else for(let t=now-period+1;t<=now;t++){
   const slot=t%capacitySeconds;
   if(log.times[slot]!==t){previous=-1;continue}
   samples++;
@@ -666,7 +706,7 @@ function showHistory(now=Math.floor(Date.now()/1000)){
   }
   previous=slot;
  }
- el('coverage').textContent=duration(samples)+' observées sur '+(period===60?'1 min':'1 h')+' · historique glissant';
+ el('coverage').textContent=duration(samples)+' observées sur '+(period===60?'1 min':period===3600?'1 h':'24 h')+' · historique glissant';
  const valid=samples&&views.length;
  const pct=r=>Math.round(r*100)+' %';
  el('litTime').textContent=valid?duration(lit):'—';
@@ -677,9 +717,10 @@ function showHistory(now=Math.floor(Date.now()/1000)){
  bars('ranking',valid?sorted(views.map(({a,w},i)=>[(w===14?'CLB2.4':w===26?'CLB5':w===3?'PAR RGB':'PAR RGBW')+' · '+pad(a,3),hits[i]/samples,'linear-gradient(90deg,#9673ef,#65dbe7)',duration(hits[i])])):[],views.length?'En attente de mesures':'Ajoute un projecteur dans l’onglet Projecteurs.');
  ['received','sent','faults'].forEach((id,i)=>el(id).textContent=intervals?totals[i].toLocaleString('fr'):'—');
 }
-for(const [id,n] of [['minute',60],['hour',3600]])el(id).onclick=()=>{
+for(const [id,n] of [['minute',60],['hour',3600],['day',86400]])el(id).onclick=()=>{
  period=n;
  el('minute').setAttribute('aria-pressed',String(n===60));
+ el('day').setAttribute('aria-pressed',String(n===86400));
  el('hour').setAttribute('aria-pressed',String(n===3600));
  showHistory();
 };
@@ -1238,7 +1279,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x0C;
+    reply[17] = 0x0D;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;

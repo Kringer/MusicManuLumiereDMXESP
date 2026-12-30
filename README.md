@@ -5,8 +5,8 @@ Les trois sketches actifs sont indépendants. Choisir le fichier du dossier corr
 | Carte | Version | Sortie DMX vers DI du MAX485 |
 |---|---|---|
 | [ESP8266 B](sketch_dec21b/sketch_dec21b.ino) | 1.2.0 | GPIO 2 (TX1) |
-| [XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino) | 1.12.0 | D6 (GPIO 43) |
-| [TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) | 1.15.0 | GPIO 27 |
+| [XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino) | 1.13.0 | D6 (GPIO 43) |
+| [TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) | 1.16.0 | GPIO 27 |
 
 Tous reçoivent Art-Net sur l’univers 0, arbitrent les commandes par IP, transmettent les 512 canaux DMX et proposent la régie web avec CLB5, CLB2.4, RGB et RGBW. Seul le TTGO possède un écran physique. La ligne des pastilles web des autres cartes affiche le plan partagé, indépendant des fiches locales de chaque navigateur. Donner des SSID distincts aux appareils utilisés ensemble.
 
@@ -27,13 +27,13 @@ Tous reçoivent Art-Net sur l’univers 0, arbitrent les commandes par IP, trans
 
 Les compteurs indiquent les appareils et spots configurés dans ce navigateur, les 512 canaux disponibles et la durée depuis le démarrage. Les compteurs restent visibles dans les trois onglets. **Projecteurs** regroupe la visualisation et la synchronisation des profils. Deux PAR individuels RGB ou RGBW tiennent côte à côte dès 340 pixels de largeur disponible. Les barres de plusieurs spots occupent toute la ligne en dessous de 720 pixels. Un appareil seul garde toute la largeur. Toucher le titre d’un appareil pour replier ou ouvrir sa scène et son tableau RGB ou RGBW. Le bouton moins juste avant le chevron retire le profil local, même quand la carte est repliée. La vignette reprend la couleur du premier spot. Dans **Système**, vérifier le plan enregistré sur le boîtier, le Wi-Fi et les diagnostics Art-Net et DMX. Le nombre de clients Wi-Fi est indépendant du nombre de projecteurs.
 
-### Statistiques sur 1 minute ou 1 heure
+### Statistiques sur 1 minute, 1 heure ou 24 heures
 
 Le navigateur échantillonne les valeurs DMX retenues une fois par seconde tant que la page reste visible et connectée, quel que soit l’onglet. La durée observée exclut les mesures manquantes. Un appareil est actif si au moins un spot émet une couleur après application de l’intensité simulée. La palette compte chaque spot allumé à chaque mesure, par famille de couleur. Le classement utilise la durée allumée de chaque appareil. La scène est variable quand la famille de couleur ou l’état allumé/éteint change entre deux mesures consécutives. Les effets rapides peuvent échapper à la mesure. Art-Net ne fournit ni nom de scénario ni retour physique des lampes.
 
-Les totaux de trames et d’erreurs sont calculés par différence entre relevés consécutifs. L’historique circulaire de 3 600 mesures utilise environ 91 Kio pour 10 spots dans le navigateur (un octet par spot et 16 octets de compteurs et horodatage par seconde). Aucun historique sur l’ESP32 ni requête supplémentaire. Recharger la page, changer les profils locaux ou détecter un redémarrage du boîtier réinitialise les mesures.
+Les totaux de trames et d’erreurs sont calculés par différence entre relevés consécutifs. L’historique circulaire de 3 600 mesures utilise environ 91 Kio pour 10 spots dans le navigateur (un octet par spot et 16 octets de compteurs et horodatage par seconde). La vue 24 h additionne 1 440 résumés par minute, minute en cours comprise. Pour quatre appareils et dix spots, les deux historiques occupent environ 215 Kio au total. Aucun historique sur l’ESP32 ni requête supplémentaire. Recharger la page, changer les profils locaux ou détecter un redémarrage du boîtier réinitialise les mesures.
 
-## XIAO ESP32-S3 · version 1.12.0
+## XIAO ESP32-S3 · version 1.13.0
 
 Dans le statut du boîtier, ouvrir **Appareils Wi-Fi connectés** pour voir les IP connues, le signal en dBm et les barres de réception. La liste se rafraîchit chaque seconde. **Priorité** indique la source qui pilote les lumières, **Art-Net** une autre source récente et **Wi-Fi** les autres appareils. **Tout retirer** puis **Confirmer le retrait** efface les profils de ce navigateur et le plan du XIAO sans modifier la sortie DMX ni le réseau.
 
@@ -41,7 +41,7 @@ Dans le statut du boîtier, ouvrir **Appareils Wi-Fi connectés** pour voir les 
 - Sortie DMX512 sur D6 (GPIO 43) vers DI du MAX485, 40 trames/s ciblées. Validation électrique sur projecteurs à réaliser.
 - [Aperçu HTML](sketch_dec21c-esp32s3/Apercu-DMX.html) à ouvrir localement pour voir une simulation.
 
-## LilyGo TTGO T-Display V1.1 · version 1.15.0
+## LilyGo TTGO T-Display V1.1 · version 1.16.0
 
 - Sketch autonome dans TTGO_T_Display. Suivre les étapes Wi-Fi ci-dessus dans ce dossier. Le réseau utilise le même nom que le XIAO. Pour utiliser les deux boîtiers ensemble, donner un SSID distinct à chacun.
 - Choisir **LilyGo T-Display** (ESP32 classique, écran ST7789 135 × 240, hors S3) avec Espressif 3.3.12. Installer Adafruit ST7735 and ST7789 Library 1.12.0, Adafruit GFX Library 2.0.1 et Adafruit BusIO 1.17.4.
@@ -66,6 +66,10 @@ Format minimal pour un spot : `{"universe":0,"spots":[{"r":2,"g":3,"b":4,"dimmer
 
 - [Avant alignement](https://github.com/Kringer/MusicManuLumiereDMXESP/tree/archive/avant-alignement-7a76db7) — ESP8266 B 1.1.0, XIAO 1.7.0, TTGO 1.10.0.
 - Les archives Git excluent les mots de passe. Conserver une copie privée de wifi_local.h pour chaque carte.
+
+### 1.16.0 TTGO et 1.13.0 XIAO
+
+Ajout de la vue 24 h avec résumés par minute en mémoire circulaire dans le navigateur.
 
 ### 1.15.0 TTGO et 1.12.0 XIAO
 
