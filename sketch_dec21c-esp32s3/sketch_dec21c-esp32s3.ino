@@ -21,7 +21,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-DMX-01";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.11.3";
+const char* firmwareVersion = "1.12.0";
 constexpr uint8_t STATUS_LED_PIN = 21;
 
 const uint16_t ARTNET_PORT = 6454;
@@ -457,6 +457,29 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
  .par summary .remove{width:28px;height:32px}
  .par summary small{line-height:1.3}
 }
+#historyTab .ui-icon{color:#86e6cf}
+#history{margin-top:16px}
+#history h3{margin-bottom:5px}
+#coverage,#history article,#history small{font-size:13px;color:var(--dim)}
+.period{display:flex;gap:4px}
+.period button{padding:7px 15px}
+.period [aria-pressed=true]{background:#244846;border-color:#76dfcc;color:#acffea}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.metrics article{padding:12px 8px;border-radius:12px;border:1px solid var(--line);background:#131e30}
+.metrics b{display:block;color:#a1e5fa;font-size:clamp(16px,3vw,23px);margin-top:5px}
+#ranking,#palette{max-height:330px;overflow:auto}
+.rank{display:grid;grid-template-columns:minmax(104px,30%) 1fr auto;align-items:center;gap:9px;margin:12px 0 3px;font-size:13px}
+.rank i{background:#080e1a;border-radius:5px;overflow:hidden;height:9px}
+.rank i:before{content:"";display:block;width:var(--pct);height:100%;border-radius:5px;background:var(--color)}
+.rank b{font-size:13px}
+@media(max-width:540px){
+ [role=tab]{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:13px}
+ [role=tab] .ui-icon{margin:0;width:17px;height:17px}
+ .tabs{gap:4px}
+ #toggle{padding:7px 5px}
+ .metrics article{font-size:12px;padding:9px 5px}
+}
+@media(max-width:380px){.tabs button{font-size:11px}[role=tab]{padding:6px 1px}}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -487,6 +510,7 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 <div role="tablist" aria-label="Statut du boîtier">
 <button id="lightsTab" role="tab" aria-selected="true" aria-controls="lights"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v4a7 7 0 0 1-14 0z M2 5v2a10 10 0 0 0 20 0V5 M9 17l-3 5 M12 18v4 M15 17l3 5"/></svg>Projecteurs</button>
 <button id="systemTab" role="tab" aria-selected="false" aria-controls="diagnostics" tabindex="-1"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 2h4.8l.5 2.5 2 .9 2.2-1.3 2.4 4.1-1.9 1.7v4.2l1.9 1.7-2.4 4.1-2.2-1.3-2 .9-.5 2.5H9.6l-.5-2.5-2-.9-2.2 1.3-2.4-4.1 1.9-1.7V9.9L2.5 8.2l2.4-4.1 2.2 1.3 2-.9z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"/></svg>Système</button>
+<button id="historyTab" role="tab" aria-selected="false" aria-controls="history" tabindex="-1"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M8 16v-5m5 5V4m5 12V8"/></svg>Statistiques</button>
 </div>
 <button class="primary" id="toggle" aria-expanded="false" aria-controls="add">+ Ajouter</button></div>
 <div role="tabpanel" id="lights" aria-labelledby="lightsTab">
@@ -510,11 +534,31 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 <details><summary>Appareils Wi-Fi connectés</summary><div id="stations" style="white-space:pre-wrap;line-height:2;font-variant-numeric:tabular-nums"></div></details><details id="channels"><summary>512 canaux DMX</summary><code id="raw"></code></details>
 </section><footer><span id="version"></span><a href="/status">Données JSON</a></footer>
 </div>
+<div role="tabpanel" id="history" aria-labelledby="historyTab" hidden>
+<div class="row"><h2>Statistiques</h2><div class="period"><button id="minute" aria-pressed="true">1 min</button><button id="hour" aria-pressed="false">1 h</button></div></div>
+<p id="coverage"></p>
+<div class="metrics">
+<article>Scène allumée<b id="litTime">—</b></article>
+<article>Scène variable<b id="motion">—</b></article>
+<article>Noir complet<b id="darkTime">—</b></article>
+</div>
+<section class="system"><h3>Couleurs dominantes</h3><small>Part des spots allumés, toutes secondes observées confondues</small><div id="palette"></div></section>
+<section class="system"><h3>Temps allumé par projecteur</h3><small>Du plus au moins utilisé · au moins un spot allumé</small><div id="ranking"></div></section>
+<div class="metrics">
+<article>Art-Net reçu<b id="received">—</b></article>
+<article>DMX émis<b id="sent">—</b></article>
+<article>Erreurs UART<b id="faults">—</b></article>
+</div>
+<details><summary>Comment lire ces chiffres ?</summary>
+<p>Une mesure par seconde tant que la page reste visible et connectée. Les valeurs DMX retenues comptent aussi quand la dernière couleur reste fixe. La scène est variable si une famille de couleur change ou si un spot s’allume ou s’éteint entre deux mesures consécutives.</p>
+<p>Les effets rapides peuvent passer entre deux mesures. Le nom des effets et l’état physique des lampes sont inconnus. Les compteurs de trames portent sur les intervalles suivis sans interruption.</p>
+<p>Historique local limité à une heure, effacé au rechargement, au redémarrage détecté ou au changement des profils locaux.</p></details>
+</div>
 </main>
 
 <script>
 const el=id=>document.getElementById(id), pad=(x,n=2)=>String(x).padStart(n,'0');
-const tabs=[el('lightsTab'),el('systemTab')];
+const tabs=[el('lightsTab'),el('systemTab'),el('historyTab')];
 function selectTab(active){
  for(const tab of tabs){
   const selected=tab===active;
@@ -523,13 +567,14 @@ function selectTab(active){
   el(tab.getAttribute('aria-controls')).hidden=!selected;
  }
  el('toggle').hidden=active!==tabs[0];
+ if(active===tabs[2])showHistory();
 }
 for(const tab of tabs){
  tab.onclick=()=>selectTab(tab);
  tab.onkeydown=e=>{
   if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
   e.preventDefault();
-  const next=e.key==='Home'?tabs[0]:e.key==='End'?tabs[1]:tabs[1-tabs.indexOf(tab)];
+  const next=e.key==='Home'?tabs[0]:e.key==='End'?tabs[tabs.length-1]:tabs[(tabs.indexOf(tab)+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length];
   selectTab(next);next.focus();
  };
 }
@@ -543,6 +588,102 @@ try{
  for(const [a,w] of saved)if(valid(a,w))list.push([a,w]);
 }catch{list=[[1,14],[15,14],[29,3],[32,3]]}
 const folded=new Set();
+// Un octet par spot et par seconde, dans le navigateur uniquement.
+const families=['Noir','Rouge','Orange','Jaune','Vert','Cyan','Bleu','Violet','Rose','Blanc'];
+const swatches=['','#ff636d','#ff9e50','#ffdf59','#55df97','#52e5ed','#518aff','#b484ff','#ff72bf','#eef5ff'];
+const capacitySeconds=3600;
+let logBook,period=60;
+function resetHistory(){
+ const size=views.reduce((n,v)=>n+v.cells.length,0);
+ logBook={size,colors:new Uint8Array(capacitySeconds*size),times:new Uint32Array(capacitySeconds),
+  counters:Array.from({length:3},()=>new Uint32Array(capacitySeconds)),last:0,uptime:-1};
+}
+function family(r,g,b){
+ const peak=Math.max(r,g,b),delta=peak-Math.min(r,g,b);
+ if(!peak)return 0;
+ if(delta<=peak*.16)return 9;
+ const hue=(360+60*(peak===r?(g-b)/delta:peak===g?2+(b-r)/delta:4+(r-g)/delta))%360;
+ return hue<15||hue>=345?1:hue<45?2:hue<75?3:hue<165?4:hue<200?5:hue<255?6:hue<290?7:8;
+}
+function sampleHistory(s,sec=Math.floor(Date.now()/1000)){
+ if(s.uptimeSeconds<logBook.uptime||sec<logBook.last)resetHistory();
+ const log=logBook;
+ if(sec===log.last)return;
+ log.last=sec;log.uptime=s.uptimeSeconds;
+ const slot=sec%capacitySeconds;
+ log.times[slot]=sec;
+ [s.packets,s.dmxFrames,s.dmxErrors].forEach((value,i)=>log.counters[i][slot]=value);
+ let offset=slot*log.size;
+ for(const {a,w,cells} of views){
+  const m=w===14||w===26?data[a-1]/255:1;
+  for(const [j,,,values] of cells){
+   const white=values.length===4?data[j+3]:0;
+   const channel=(k,factor)=>Math.round(Math.min(255,data[j+k]+white*factor)*m);
+   log.colors[offset++]=family(channel(0,1),channel(1,w===26?.84:1),channel(2,w===26?.62:1));
+  }
+ }
+}
+function duration(n){
+ return n<60?n+' s':Math.floor(n/60)+' min '+pad(n%60)+' s';
+}
+function bars(id,rows,empty){
+ const box=el(id),scroll=box.scrollTop;
+ box.replaceChildren();
+ if(!rows.length)box.textContent=empty;
+ for(const [name,ratio,color,value] of rows){
+  const row=document.createElement('div');
+  row.className='rank';
+  row.innerHTML='<span></span><i></i><b></b>';
+  row.firstChild.textContent=name;row.lastChild.textContent=value;
+  row.style.setProperty('--color',color);row.style.setProperty('--pct',ratio*100+'%');
+  box.append(row);
+ }
+ box.scrollTop=scroll;
+}
+function showHistory(now=Math.floor(Date.now()/1000)){
+ if(el('history').hidden)return;
+ const log=logBook,hits=views.map(()=>0),colors=families.map(()=>0),totals=[0,0,0];
+ let samples=0,lit=0,changed=0,intervals=0,on=0,previous=-1;
+ for(let t=now-period+1;t<=now;t++){
+  const slot=t%capacitySeconds;
+  if(log.times[slot]!==t){previous=-1;continue}
+  samples++;
+  let any=false,different=false,k=0;
+  for(let i=0;i<views.length;i++){
+   let active=false;
+   for(let j=0;j<views[i].cells.length;j++,k++){
+    const c=log.colors[slot*log.size+k];
+    if(c){colors[c]++;on++;active=true}
+    if(previous>=0&&c!==log.colors[previous*log.size+k])different=true;
+   }
+   if(active){hits[i]++;any=true}
+  }
+  if(any)lit++;
+  if(previous>=0){
+   intervals++;
+   if(different)changed++;
+   for(let i=0;i<3;i++)totals[i]+=Math.max(0,log.counters[i][slot]-log.counters[i][previous]);
+  }
+  previous=slot;
+ }
+ el('coverage').textContent=duration(samples)+' observées sur '+(period===60?'1 min':'1 h')+' · historique glissant';
+ const valid=samples&&views.length;
+ const pct=r=>Math.round(r*100)+' %';
+ el('litTime').textContent=valid?duration(lit):'—';
+ el('darkTime').textContent=valid?duration(samples-lit):'—';
+ el('motion').textContent=valid&&intervals?pct(changed/intervals):'—';
+ const sorted=rows=>rows.sort((a,b)=>b[1]-a[1]);
+ bars('palette',sorted(colors.map((n,i)=>[families[i],n/on,swatches[i],pct(n/on)]).filter(row=>row[1]>0)),valid?'Aucune couleur allumée':'Aucune mesure de couleur');
+ bars('ranking',valid?sorted(views.map(({a,w},i)=>[(w===14?'CLB2.4':w===26?'CLB5':w===3?'PAR RGB':'PAR RGBW')+' · '+pad(a,3),hits[i]/samples,'linear-gradient(90deg,#9673ef,#65dbe7)',duration(hits[i])])):[],views.length?'En attente de mesures':'Ajoute un projecteur dans l’onglet Projecteurs.');
+ ['received','sent','faults'].forEach((id,i)=>el(id).textContent=intervals?totals[i].toLocaleString('fr'):'—');
+}
+for(const [id,n] of [['minute',60],['hour',3600]])el(id).onclick=()=>{
+ period=n;
+ el('minute').setAttribute('aria-pressed',String(n===60));
+ el('hour').setAttribute('aria-pressed',String(n===3600));
+ showHistory();
+};
+setInterval(()=>{if(!document.hidden)showHistory()},1000);
 function layout(save){
  list.sort((a,b)=>a[0]-b[0]);el('warning').textContent='';
  if(save)el('result').textContent='Profils modifiés · synchronisation manuelle';
@@ -583,6 +724,7 @@ function layout(save){
 
   el('fixtures').append(box);views.push({a,w,cells,label:box.querySelector('.row small'),icon:box.querySelector('.mini')});
  });
+ resetHistory();
  const next=list.reduce((n,[a,w])=>Math.max(n,a+w),1);
  el('addr').value=next>512?1:next;paint();
 }
@@ -696,6 +838,7 @@ function render(s){
  el('led').className=s.led?'on':'';
  el('mode').textContent='LED · '+(!s.wifi||!s.udp?'erreur':s.flash?'commande reçue':s.clients?'fixe':'attente');
  el('usb').textContent='Série '+(s.serial?'active':'en veille');
+ sampleHistory(s);
  el('version').textContent=s.name+' · v'+s.version+' · '+(s.dmxStarted?'DMX D6 · '+s.dmxFps.toFixed(1)+' tr/s · '+s.dmxErrors+' erreur(s) UART':'Échec du démarrage DMX');
  paint();
 }
@@ -1095,7 +1238,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x0B;
+    reply[17] = 0x0C;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;
