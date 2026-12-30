@@ -24,7 +24,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-TTGO";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.13.0";
+const char* firmwareVersion = "1.14.0";
 
 
 const uint16_t ARTNET_PORT = 6454;
@@ -371,7 +371,16 @@ header small{display:block;margin-top:3px}
 .stats b{display:block;font-size:clamp(14px,2.7vw,25px);line-height:1.2}
 .stats svg,.plan svg{width:19%;max-width:38px;stroke:#9ebcf1;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .title{margin:16px 0 10px}h2{font-size:clamp(18px,2.6vw,24px)}
-.panel{margin:12px 0;padding:0;border:2px solid transparent;border-radius:19px;background:linear-gradient(145deg,#212942,#101727 70%) padding-box,linear-gradient(125deg,#d782ff,#7771ec 42%,#619efa) border-box}
+#fixtures{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px}
+@media(min-width:720px){
+ #fixtures{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #fixtures .panel:only-child{grid-column:1/-1}
+ #fixtures .panel:not(:only-child) summary{font-size:clamp(16px,2vw,20px);padding:10px;gap:8px}
+ #fixtures .panel:not(:only-child) .mini{width:15%}
+ #fixtures .panel:not(:only-child) .spot{height:160px;font-size:12px}
+ #fixtures .panel:not(:only-child) table{font-size:13px;border-spacing:2px 3px}
+}
+.panel{margin:0;padding:0;border:2px solid transparent;border-radius:19px;background:linear-gradient(145deg,#212942,#101727 70%) padding-box,linear-gradient(125deg,#d782ff,#7771ec 42%,#619efa) border-box}
 .panel[open]{background:linear-gradient(155deg,#292644,#10182a 45%,#111825) padding-box,linear-gradient(125deg,#e17fff,#7a68ea 42%,#6399ff) border-box}
 summary{list-style:none}summary::-webkit-details-marker{display:none}
 summary:after{content:"";width:9px;height:9px;border:solid #e5ebff;border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 6px 4px auto;flex:none}
@@ -404,6 +413,13 @@ header small{font-size:11px}.brand{margin-right:4px}#link{padding:5px 7px}
 table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 .inside .row{padding:5px 3px 0}.inside .row small{font-size:11px}
 }
+.tabs{display:flex;align-items:center;gap:8px;margin:12px 0}
+[role=tablist]{flex:1;display:flex;background:#0b111f;border:1px solid #35425c;border-radius:12px;padding:3px}
+[role=tab]{flex:1;background:none;border:1px solid transparent;color:#b5c3de;font-weight:650;padding:9px 3px}
+[role=tab][aria-selected=true]{background:linear-gradient(115deg,#42376d,#233d68);border-color:#8789de;color:white}
+[role=tabpanel][hidden],#toggle[hidden]{display:none}
+#toggle{min-height:44px}
+@media(max-width:420px){.tabs button{font-size:13px}.tabs{gap:4px}#toggle{padding:6px}}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -430,7 +446,13 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 <article><svg aria-hidden="true" viewBox="0 0 32 32"><path d="M4 19v5 M10 10v15 M16 4v24 M22 9v14 M28 16v4"/></svg><span><b id="capacity">512</b>Canaux</span></article>
 <article><svg aria-hidden="true" viewBox="0 0 32 32"><path d="M12 3h8 M16 3v4 M16 7a11 11 0 1 1-.01 0 M16 11v7l4 2 M24 9l2-2"/></svg><span><b id="time">—</b>Durée</span></article>
 </div>
-<div class="title"><h2>Projecteurs</h2><button class="primary" id="toggle" aria-expanded="false" aria-controls="add">+ Ajouter</button></div>
+<div class="tabs">
+<div role="tablist" aria-label="Statut du boîtier">
+<button id="lightsTab" role="tab" aria-selected="true" aria-controls="lights">Projecteurs</button>
+<button id="systemTab" role="tab" aria-selected="false" aria-controls="diagnostics" tabindex="-1">Système</button>
+</div>
+<button class="primary" id="toggle" aria-expanded="false" aria-controls="add">+ Ajouter</button></div>
+<div role="tabpanel" id="lights" aria-labelledby="lightsTab">
 <form id="add" hidden>
 <label>Profil<select id="type"><option value="14">Stairville CLB2.4 · 14 canaux</option><option value="26">Stairville CLB5 · 26 canaux</option><option value="3">PAR RGB · 3 canaux</option><option value="4">PAR RGBW · 4 canaux</option></select></label>
 <label>Adresse<input type="number" id="addr" min="1" max="512" value="27" required></label>
@@ -438,20 +460,42 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 <small>Profils enregistrés dans ce navigateur uniquement. Aucun ordre envoyé aux projecteurs.</small></form>
 <p id="warning" role="alert"></p>
 <div id="fixtures"></div>
-<section class="system"><h2>Système</h2><div class="plan"><svg aria-hidden="true" viewBox="0 0 32 32"><path d="M2 4h28v19H2z M16 23v5 M9 28h14"/></svg><b>Écran TTGO</b><small>Canaux rouges</small><div id="preview"></div></div>
 <div class="row actions"><button id="sync">Afficher sur le TTGO</button><button id="clearAll">Tout retirer</button><small id="result" role="status">16 spots maximum, par adresse DMX</small></div>
 <div id="confirmClear" hidden>
  <p>Retirer tous les projecteurs de ce navigateur et toutes les pastilles du TTGO ? Les lumières resteront inchangées.</p>
  <div class="row"><button id="cancelClear">Annuler</button><button id="acceptClear" style="color:#ff998e">Confirmer le retrait</button></div>
 </div>
+</div>
+<div role="tabpanel" id="diagnostics" aria-labelledby="systemTab" hidden>
+<section class="system"><h2>Système</h2><div class="plan"><svg aria-hidden="true" viewBox="0 0 32 32"><path d="M2 4h28v19H2z M16 23v5 M9 28h14"/></svg><b>Écran TTGO</b><small>Canaux rouges</small><div id="preview"></div></div>
 <div class="row info"><small><i id="led"></i><span id="mode">LED</span></small><small>Aperçu DMX · Stroboscope sans flash</small><small id="usb"></small></div>
 <div class="network"><span>Wi-Fi · <b id="clients"></b> connecté(s)</span><span>IP prioritaire · <b id="ip"></b></span><span>Art-Net · <b id="rate"></b></span></div><div class="notice" id="notice"><div class="row"><strong id="activity">En attente du T-Display</strong><span id="count"></span></div><div id="source"></div></div>
 <details id="channels"><summary>512 canaux DMX</summary><code id="raw"></code></details>
 </section><footer><span id="version"></span><a href="/status">Données JSON</a></footer>
+</div>
 </main>
 
 <script>
 const el=id=>document.getElementById(id), pad=(x,n=2)=>String(x).padStart(n,'0');
+const tabs=[el('lightsTab'),el('systemTab')];
+function selectTab(active){
+ for(const tab of tabs){
+  const selected=tab===active;
+  tab.setAttribute('aria-selected',String(selected));
+  tab.tabIndex=selected?0:-1;
+  el(tab.getAttribute('aria-controls')).hidden=!selected;
+ }
+ el('toggle').hidden=active!==tabs[0];
+}
+for(const tab of tabs){
+ tab.onclick=()=>selectTab(tab);
+ tab.onkeydown=e=>{
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+  e.preventDefault();
+  const next=e.key==='Home'?tabs[0]:e.key==='End'?tabs[1]:tabs[1-tabs.indexOf(tab)];
+  selectTab(next);next.focus();
+ };
+}
 let list=[], data=null, views=[];
 function valid(a,w){
  return Number.isInteger(a)&&[3,4,14,26].includes(w)&&a>=1&&a+w<=513&&!list.some(([b,v])=>a<b+v&&b<a+w);
@@ -954,7 +998,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x0D;
+    reply[17] = 0x0E;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;
