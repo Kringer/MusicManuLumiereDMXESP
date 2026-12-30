@@ -24,7 +24,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-TTGO";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.14.2";
+const char* firmwareVersion = "1.14.3";
 
 
 const uint16_t ARTNET_PORT = 6454;
@@ -451,6 +451,16 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
  .actions{gap:6px}.actions button{font-size:13px;padding:9px 7px}
 }
 @media(max-width:359px){.tabs button{font-size:12px}}
+.panel summary:after{margin-left:0}
+.panel summary .remove{flex:none;width:34px;height:34px;padding:0;border-color:#805160;background:#361d2b}
+.remove .ui-icon{margin:0;width:19px;height:19px}
+.remove:hover,.remove:focus-visible{border-color:#ff9f9e}
+.par .inside .row{display:none}
+@media(min-width:340px) and (max-width:469px){
+ .par summary{gap:4px;padding:7px 5px}
+ .par summary .remove{width:28px;height:32px}
+ .par summary small{line-height:1.3}
+}
 </style></head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -552,8 +562,13 @@ function layout(save){
   numbers[w]=(numbers[w]||0)+1;
   box.className=bar?'panel':'panel par';box.open=!folded.has(a);
   box.ontoggle=()=>{if(box.isConnected)box.open?folded.delete(a):folded.add(a)};
-  box.innerHTML='<summary><svg class="mini" viewBox="0 0 72 54" aria-hidden="true"><g transform="rotate(-12 36 27)"><path d="M6 24v19h59V24" fill="none" stroke="#75829f" stroke-width="4"/><rect x="7" y="7" width="57" height="32" rx="8" fill="#060911" stroke="#939fba"/><rect x="11" y="10" width="49" height="24" rx="6" fill="currentColor"/><path d="M18 18h35M18 26h35" stroke="white" opacity=".8" stroke-width="5" stroke-dasharray=".1 11" stroke-linecap="round"/></g></svg><span>'+name+' #'+numbers[w]+'<small>DMX '+pad(a,3)+' – '+pad(a+w-1,3)+' · '+n+(bar?' spots':' spot')+'</small></span></summary><div class="inside"><div class="stage'+(bar?'':' single')+'"><svg class="rig" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="30" fill="url(#cross)"/><rect width="1000" height="6" fill="url(#steel)"/><rect y="27" width="1000" height="8" fill="url(#steel)"/></svg></div><div class="row"><small></small><button class="remove"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12h8"/></svg>Retirer</button></div></div>';
-  box.querySelector('button').onclick=()=>{folded.delete(a);list.splice(idx,1);layout(true)};
+  box.innerHTML='<summary><svg class="mini" viewBox="0 0 72 54" aria-hidden="true"><g transform="rotate(-12 36 27)"><path d="M6 24v19h59V24" fill="none" stroke="#75829f" stroke-width="4"/><rect x="7" y="7" width="57" height="32" rx="8" fill="#060911" stroke="#939fba"/><rect x="11" y="10" width="49" height="24" rx="6" fill="currentColor"/><path d="M18 18h35M18 26h35" stroke="white" opacity=".8" stroke-width="5" stroke-dasharray=".1 11" stroke-linecap="round"/></g></svg><span>'+name+' #'+numbers[w]+'<small>DMX '+pad(a,3)+' – '+pad(a+w-1,3)+' · '+n+(bar?' spots':' spot')+'</small></span><button type="button" class="remove" title="Retirer"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12h8"/></svg></button></summary><div class="inside"><div class="stage'+(bar?'':' single')+'"><svg class="rig" viewBox="0 0 1000 50" preserveAspectRatio="none" aria-hidden="true"><rect width="1000" height="30" fill="url(#cross)"/><rect width="1000" height="6" fill="url(#steel)"/><rect y="27" width="1000" height="8" fill="url(#steel)"/></svg></div><div class="row"><small></small></div></div>';
+  const remove=box.querySelector('.remove');
+  remove.setAttribute('aria-label','Retirer '+name+' DMX '+pad(a,3));
+  remove.onclick=e=>{
+   e.preventDefault();e.stopPropagation();
+   folded.delete(a);list.splice(idx,1);layout(true);
+  };
   const stage=box.querySelector('.stage'),cells=[], table=document.createElement('table');
   table.innerHTML='<thead><tr><th>DMX</th>'+Array.from({length:n},(_,i)=>'<th>Spot '+(i+1)+'</th>').join('')+'</tr></thead><tbody></tbody>';
   const rows=Array.from(channels,(ch,i)=>{
