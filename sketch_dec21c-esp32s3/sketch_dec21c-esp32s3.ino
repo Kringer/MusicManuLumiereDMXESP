@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <esp_timer.h>
 #include <esp_wifi.h>
 #include <esp_wifi_ap_get_sta_list.h>
 #include <WebServer.h>
@@ -21,7 +22,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-DMX-01";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.13.0";
+const char* firmwareVersion = "1.14.0";
 constexpr uint8_t STATUS_LED_PIN = 21;
 
 const uint16_t ARTNET_PORT = 6454;
@@ -536,7 +537,7 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 </div>
 <div role="tabpanel" id="history" aria-labelledby="historyTab" hidden>
 <div class="row"><h2>Statistiques</h2><div class="period"><button id="minute" aria-pressed="true">1 min</button><button id="hour" aria-pressed="false">1 h</button><button id="day" aria-pressed="false">24 h</button></div></div>
-<p id="coverage"></p>
+<p id="coverage">Lecture du boîtier…</p>
 <div class="metrics">
 <article>Scène allumée<b id="litTime">—</b></article>
 <article>Scène variable<b id="motion">—</b></article>
@@ -550,9 +551,9 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 <article>Erreurs UART<b id="faults">—</b></article>
 </div>
 <details><summary>Comment lire ces chiffres ?</summary>
-<p>Une mesure par seconde tant que la page reste visible et connectée. Les valeurs DMX retenues comptent aussi quand la dernière couleur reste fixe. La scène est variable si une famille de couleur change ou si un spot s’allume ou s’éteint entre deux mesures consécutives.</p>
+<p>Le boîtier mesure chaque seconde, même page fermée. Les spots avec le même gradateur sont regroupés. Les valeurs DMX retenues comptent aussi quand la dernière couleur reste fixe. La scène est variable si une famille de couleur change ou si un spot s’allume ou s’éteint entre deux mesures consécutives.</p>
 <p>Les effets rapides peuvent passer entre deux mesures. Le nom des effets et l’état physique des lampes sont inconnus. Les compteurs de trames portent sur les intervalles suivis sans interruption.</p>
-<p>Historique local sur 24 h (1 440 minutes, minute en cours comprise), effacé au rechargement, au redémarrage détecté ou au changement des profils locaux.</p></details>
+<p>Historique en mémoire du boîtier, remis à zéro au redémarrage ou si le plan enregistré change. Les fenêtres incluent le bloc en cours.</p></details>
 </div>
 </main>
 
@@ -588,71 +589,9 @@ try{
  for(const [a,w] of saved)if(valid(a,w))list.push([a,w]);
 }catch{list=[[1,14],[15,14],[29,3],[32,3]]}
 const folded=new Set();
-// Un octet par spot et par seconde, dans le navigateur uniquement.
 const families=['Noir','Rouge','Orange','Jaune','Vert','Cyan','Bleu','Violet','Rose','Blanc'];
 const swatches=['','#ff636d','#ff9e50','#ffdf59','#55df97','#52e5ed','#518aff','#b484ff','#ff72bf','#eef5ff'];
-const capacitySeconds=3600;
-let logBook,period=60;
-function resetHistory(){
- const size=views.reduce((n,v)=>n+v.cells.length,0);
- logBook={size,colors:new Uint8Array(capacitySeconds*size),times:new Uint32Array(capacitySeconds),
-  counters:Array.from({length:3},()=>new Uint32Array(capacitySeconds)),last:0,uptime:-1};
- // 1 440 cases de synthèse, la minute en cours comprise.
- const width=views.length+families.length+8;
- logBook.day=new Uint32Array(1440*width);
- logBook.width=width;
-}
-function addMinute(log,sec,slot,prev){
- const minute=Math.floor(sec/60),base=minute%1440*log.width,d=log.day;
- if(d[base]!==minute){
-  d.fill(0,base,base+log.width);
-  d[base]=minute;
- }
- d[base+1]++;
- const continuous=log.times[prev]===sec-1;
- let k=0,any=false,different=false;
- for(let i=0;i<views.length;i++){
-  let active=false;
-  for(let j=0;j<views[i].cells.length;j++,k++){
-   const c=log.colors[slot*log.size+k];
-   if(c){d[base+8+c]++;active=true}
-   if(continuous&&c!==log.colors[prev*log.size+k])different=true;
-  }
-  if(active){d[base+8+families.length+i]++;any=true}
- }
- if(any)d[base+2]++;
- if(different)d[base+3]++;
- if(continuous){
-  d[base+4]++;
-  for(let i=0;i<3;i++)d[base+5+i]+=Math.max(0,log.counters[i][slot]-log.counters[i][prev]);
- }
-}
-function family(r,g,b){
- const peak=Math.max(r,g,b),delta=peak-Math.min(r,g,b);
- if(!peak)return 0;
- if(delta<=peak*.16)return 9;
- const hue=(360+60*(peak===r?(g-b)/delta:peak===g?2+(b-r)/delta:4+(r-g)/delta))%360;
- return hue<15||hue>=345?1:hue<45?2:hue<75?3:hue<165?4:hue<200?5:hue<255?6:hue<290?7:8;
-}
-function sampleHistory(s,sec=Math.floor(Date.now()/1000)){
- if(s.uptimeSeconds<logBook.uptime||sec<logBook.last)resetHistory();
- const log=logBook;
- if(sec===log.last)return;
- log.last=sec;log.uptime=s.uptimeSeconds;
- const slot=sec%capacitySeconds;
- log.times[slot]=sec;
- [s.packets,s.dmxFrames,s.dmxErrors].forEach((value,i)=>log.counters[i][slot]=value);
- let offset=slot*log.size;
- for(const {a,w,cells} of views){
-  const m=w===14||w===26?data[a-1]/255:1;
-  for(const [j,,,values] of cells){
-   const white=values.length===4?data[j+3]:0;
-   const channel=(k,factor)=>Math.round(Math.min(255,data[j+k]+white*factor)*m);
-   log.colors[offset++]=family(channel(0,1),channel(1,w===26?.84:1),channel(2,w===26?.62:1));
-  }
- }
- addMinute(log,sec,slot,(slot+capacitySeconds-1)%capacitySeconds);
-}
+let period=60;
 function duration(n){
  if(n>=3600)return Math.floor(n/3600)+' h '+pad(Math.floor(n/60)%60)+' min';
  return n<60?n+' s':Math.floor(n/60)+' min '+pad(n%60)+' s';
@@ -671,52 +610,35 @@ function bars(id,rows,empty){
  }
  box.scrollTop=scroll;
 }
-function showHistory(now=Math.floor(Date.now()/1000)){
- if(el('history').hidden)return;
- const log=logBook,hits=views.map(()=>0),colors=families.map(()=>0),totals=[0,0,0];
- let samples=0,lit=0,changed=0,intervals=0,on=0,previous=-1;
- if(period===86400){
-  const minute=Math.floor(now/60),d=log.day;
-  for(let base=0;base<d.length;base+=log.width){
-   if(d[base]<=minute-1440||d[base]>minute)continue;
-   samples+=d[base+1];lit+=d[base+2];changed+=d[base+3];intervals+=d[base+4];
-   for(let i=0;i<3;i++)totals[i]+=d[base+5+i];
-   for(let i=1;i<colors.length;i++){colors[i]+=d[base+8+i];on+=d[base+8+i]}
-   for(let i=0;i<hits.length;i++)hits[i]+=d[base+8+colors.length+i];
-  }
- }else for(let t=now-period+1;t<=now;t++){
-  const slot=t%capacitySeconds;
-  if(log.times[slot]!==t){previous=-1;continue}
-  samples++;
-  let any=false,different=false,k=0;
-  for(let i=0;i<views.length;i++){
-   let active=false;
-   for(let j=0;j<views[i].cells.length;j++,k++){
-    const c=log.colors[slot*log.size+k];
-    if(c){colors[c]++;on++;active=true}
-    if(previous>=0&&c!==log.colors[previous*log.size+k])different=true;
-   }
-   if(active){hits[i]++;any=true}
-  }
-  if(any)lit++;
-  if(previous>=0){
-   intervals++;
-   if(different)changed++;
-   for(let i=0;i<3;i++)totals[i]+=Math.max(0,log.counters[i][slot]-log.counters[i][previous]);
-  }
-  previous=slot;
+let pendingStats=false;
+async function showHistory(){
+ if(el('history').hidden||document.hidden||pendingStats)return;
+ pendingStats=true;
+ const requested=period,control=new AbortController(),timer=setTimeout(()=>control.abort(),3000);
+ try{
+  const res=await fetch('/api/stats?period='+requested,{cache:'no-store',signal:control.signal});
+  if(!res.ok)throw Error();
+  const {samples,lit,changes:changed,intervals,colors,fixtures,packets,frames,errors}=await res.json();
+  if(requested!==period)return;
+  const on=colors.reduce((a,b)=>a+b,0),totals=[packets,frames,errors];
+  el('coverage').textContent=duration(samples)+' de mesures · '+(period===60?'60 secondes':period===3600?'60 minutes':'24 h · blocs de 5 min')+' · plan du boîtier';
+  const valid=samples&&fixtures.length;
+  const pct=r=>Math.round(r*100)+' %';
+  el('litTime').textContent=valid?duration(lit):'—';
+  el('darkTime').textContent=valid?duration(samples-lit):'—';
+  el('motion').textContent=valid&&intervals?pct(changed/intervals):'—';
+  const sorted=rows=>rows.sort((a,b)=>b[1]-a[1]);
+  bars('palette',on?sorted(colors.map((n,i)=>[families[i],n/on,swatches[i],pct(n/on)]).filter(row=>row[1]>0)):[],valid?'Aucune couleur allumée':'Aucune mesure de couleur');
+  bars('ranking',valid?sorted(fixtures.map(([a,n])=>['DMX · '+pad(a,3),n/samples,'linear-gradient(90deg,#9673ef,#65dbe7)',duration(n)])):[],fixtures.length?'En attente de mesures':'Enregistre les projecteurs sur le boîtier pour les suivre.');
+  ['received','sent','faults'].forEach((id,i)=>el(id).textContent=intervals?totals[i].toLocaleString('fr'):'—');
+ }catch{
+  el('coverage').textContent='Statistiques indisponibles · valeurs figées';
+ }finally{
+  clearTimeout(timer);pendingStats=false;
+  if(requested!==period)showHistory();
  }
- el('coverage').textContent=duration(samples)+' observées sur '+(period===60?'1 min':period===3600?'1 h':'24 h')+' · historique glissant';
- const valid=samples&&views.length;
- const pct=r=>Math.round(r*100)+' %';
- el('litTime').textContent=valid?duration(lit):'—';
- el('darkTime').textContent=valid?duration(samples-lit):'—';
- el('motion').textContent=valid&&intervals?pct(changed/intervals):'—';
- const sorted=rows=>rows.sort((a,b)=>b[1]-a[1]);
- bars('palette',sorted(colors.map((n,i)=>[families[i],n/on,swatches[i],pct(n/on)]).filter(row=>row[1]>0)),valid?'Aucune couleur allumée':'Aucune mesure de couleur');
- bars('ranking',valid?sorted(views.map(({a,w},i)=>[(w===14?'CLB2.4':w===26?'CLB5':w===3?'PAR RGB':'PAR RGBW')+' · '+pad(a,3),hits[i]/samples,'linear-gradient(90deg,#9673ef,#65dbe7)',duration(hits[i])])):[],views.length?'En attente de mesures':'Ajoute un projecteur dans l’onglet Projecteurs.');
- ['received','sent','faults'].forEach((id,i)=>el(id).textContent=intervals?totals[i].toLocaleString('fr'):'—');
 }
+
 for(const [id,n] of [['minute',60],['hour',3600],['day',86400]])el(id).onclick=()=>{
  period=n;
  el('minute').setAttribute('aria-pressed',String(n===60));
@@ -765,7 +687,7 @@ function layout(save){
 
   el('fixtures').append(box);views.push({a,w,cells,label:box.querySelector('.row small'),icon:box.querySelector('.mini')});
  });
- resetHistory();
+
  const next=list.reduce((n,[a,w])=>Math.max(n,a+w),1);
  el('addr').value=next>512?1:next;paint();
 }
@@ -879,7 +801,7 @@ function render(s){
  el('led').className=s.led?'on':'';
  el('mode').textContent='LED · '+(!s.wifi||!s.udp?'erreur':s.flash?'commande reçue':s.clients?'fixe':'attente');
  el('usb').textContent='Série '+(s.serial?'active':'en veille');
- sampleHistory(s);
+
  el('version').textContent=s.name+' · v'+s.version+' · '+(s.dmxStarted?'DMX D6 · '+s.dmxFps.toFixed(1)+' tr/s · '+s.dmxErrors+' erreur(s) UART':'Échec du démarrage DMX');
  paint();
 }
@@ -901,7 +823,46 @@ layout(false);refresh();
 // Canaux DMX numerotes de 1 a 512. Zero indique une fonction absente.
 struct Light { uint16_t r,g,b,w,dimmer; };
 struct Patch { Light spots[16]; };
+#include "DmxHistory.h"
 Patch currentPatch = {};
+static DmxHistory statsLog;
+
+uint32_t historySecond() {
+    return uint32_t(esp_timer_get_time()/1000000ULL);
+}
+
+void recordStatistics() {
+    statsLog.sample(historySecond(),currentPatch,dmxData,packetCount,txFrames.load(),txErrors.load());
+}
+
+void sendStatistics() {
+    const String window=server.arg("period");
+    if(window!="60" && window!="3600" && window!="86400") {
+        server.send(400,"text/plain","Invalid period");
+        return;
+    }
+    const auto t=statsLog.read(historySecond(),window.toInt());
+    String json;
+    json.reserve(640);
+    json="{\"samples\":"; json+=t.samples;
+    json+=",\"lit\":"; json+=t.lit;
+    json+=",\"changes\":"; json+=t.changes;
+    json+=",\"intervals\":"; json+=t.intervals;
+    json+=",\"packets\":"; json+=t.packets;
+    json+=",\"frames\":"; json+=t.frames;
+    json+=",\"errors\":"; json+=t.errors;
+    json+=",\"colors\":[";
+    for(int i=0;i<10;i++){ if(i) json+=','; json+=t.colors[i]; }
+    json+="],\"fixtures\":[";
+    for(int i=0;i<statsLog.count;i++){
+        if(i) json+=',';
+        json+='['; json+=statsLog.addresses[i]; json+=','; json+=t.hits[i]; json+=']';
+    }
+    json+="]}";
+    server.sendHeader("Cache-Control","no-store");
+    server.send(200,"application/json",json);
+}
+
 String patchJson;
 uint32_t patchId = 0;
 
@@ -942,6 +903,7 @@ bool addFixture(Patch& p, int& count, int& next, int a, int width)
 void publishPatch(const Patch& p)
 {
     currentPatch=p;
+    statsLog.reset(p);
     patchJson="{\"universe\":0,\"spots\":[";
     char line[90];
     for (auto v : p.spots) {
@@ -1110,6 +1072,7 @@ void configureHttpServer()
 {
     const char* headers[] = {"X-DMX-Screen"};
     server.collectHeaders(headers,1);
+    server.on("/api/stats", HTTP_GET, sendStatistics);
     server.on("/screen", HTTP_POST, saveDots);
     server.on("/api/patch", HTTP_POST, receivePatch);
     server.on("/api/patch", HTTP_GET, [](){
@@ -1279,7 +1242,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x0D;
+    reply[17] = 0x0E;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;
@@ -1814,6 +1777,7 @@ void loop()
     server.handleClient();
 
     processArtNet();
+    recordStatistics();
     updateMonitor();
 
     updateLed();

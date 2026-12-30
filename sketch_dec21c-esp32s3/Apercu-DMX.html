@@ -260,15 +260,15 @@ table{border-spacing:2px}.system{padding:8px}.info{gap:7px}.plan{gap:6px}
 <article>Erreurs UART<b id="faults">—</b></article>
 </div>
 <details><summary>Comment lire ces chiffres ?</summary>
-<p>Une mesure par seconde tant que la page reste visible et connectée. Les valeurs DMX retenues comptent aussi quand la dernière couleur reste fixe. La scène est variable si une famille de couleur change ou si un spot s’allume ou s’éteint entre deux mesures consécutives.</p>
+<p>Démo locale uniquement. Sur la carte, le boîtier mesure même page fermée. Les valeurs DMX retenues comptent aussi quand la dernière couleur reste fixe. La scène est variable si une famille de couleur change ou si un spot s’allume ou s’éteint entre deux mesures consécutives.</p>
 <p>Les effets rapides peuvent passer entre deux mesures. Le nom des effets et l’état physique des lampes sont inconnus. Les compteurs de trames portent sur les intervalles suivis sans interruption.</p>
-<p>Historique local sur 24 h (1 440 minutes, minute en cours comprise), effacé au rechargement, au redémarrage détecté ou au changement des profils locaux.</p></details>
+<p>Historique simulé sur 24 h (1 440 minutes, minute en cours comprise), effacé au rechargement, au redémarrage détecté ou au changement des profils locaux.</p></details>
 </div>
 </main>
 
 <script>
 let patch={spots:[2,5,8,11,16,19,22,25,29,32].map(r=>({r,g:r+1,b:r+2,dimmer:r<15?1:r<29?15:0}))};
-const statusDemo={name:'Simulation XIAO',ip:'192.168.4.1',version:'1.13.0',wifi:true,udp:true,clients:2,priorityIp:'192.168.4.2',stations:[{ip:'192.168.4.2',rssi:-48,artnet:true},{ip:'192.168.4.3',rssi:-65}],sources:[{ip:'192.168.4.2',length:512}],patchId:1,dmxStarted:true,dmxFps:40,dmxErrors:0,serial:true,led:true,universe:0,packets:15822,ageMs:30,fps:20,dmx:[255,148,49,255,164,50,255,140,60,255,170,70,255,0,255,25,102,255,20,155,255,22,95,255,45,138,255,0,255,98,25,20,245,148].map(x=>x.toString(16).padStart(2,'0')).join('').padEnd(1024,'0')};
+const statusDemo={name:'Simulation XIAO',ip:'192.168.4.1',version:'1.14.0',wifi:true,udp:true,clients:2,priorityIp:'192.168.4.2',stations:[{ip:'192.168.4.2',rssi:-48,artnet:true},{ip:'192.168.4.3',rssi:-65}],sources:[{ip:'192.168.4.2',length:512}],patchId:1,dmxStarted:true,dmxFps:40,dmxErrors:0,serial:true,led:true,universe:0,packets:15822,ageMs:30,fps:20,dmx:[255,148,49,255,164,50,255,140,60,255,170,70,255,0,255,25,102,255,20,155,255,22,95,255,45,138,255,0,255,98,25,20,245,148].map(x=>x.toString(16).padStart(2,'0')).join('').padEnd(1024,'0')};
 async function fetch(url,options){
  if(url==='/screen'){
   patch={spots:[]};
