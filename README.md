@@ -5,8 +5,8 @@ Les trois sketches actifs sont indépendants. Choisir le fichier du dossier corr
 | Carte | Version | Sortie DMX vers DI du MAX485 |
 |---|---|---|
 | [ESP8266 B](sketch_dec21b/sketch_dec21b.ino) | 1.2.0 | GPIO 2 (TX1) |
-| [XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino) | 1.14.0 | D6 (GPIO 43) |
-| [TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) | 1.17.0 | GPIO 27 |
+| [XIAO ESP32-S3](sketch_dec21c-esp32s3/sketch_dec21c-esp32s3.ino) | 1.15.0 | D6 (GPIO 43) |
+| [TTGO T-Display](TTGO_T_Display/TTGO_T_Display.ino) | 1.18.0 | GPIO 27 |
 
 Tous reçoivent Art-Net sur l’univers 0, arbitrent les commandes par IP, transmettent les 512 canaux DMX et proposent la régie web avec CLB5, CLB2.4, RGB et RGBW. Seul le TTGO possède un écran physique. La ligne des pastilles web des autres cartes affiche le plan partagé, indépendant des fiches locales de chaque navigateur. Donner des SSID distincts aux appareils utilisés ensemble.
 
@@ -23,6 +23,19 @@ Tous reçoivent Art-Net sur l’univers 0, arbitrent les commandes par IP, trans
 - La sortie série DMX utilise GPIO 2 (UART1) et le moniteur série UART0 à 115200 bauds reste actif. Ne pas forcer GPIO 2 à zéro au démarrage. Sur les cartes où la LED intégrée partage GPIO 2, son activité suit le signal série. Le voyant web reste indépendant.
 - Le plan partagé utilise le secteur EEPROM Arduino. La boucle remplit la FIFO entre les traitements réseau. La cible de 40 trames/s peut varier sous charge. Vérifier la cadence, le câblage et les temporisations sur le matériel.
 
+## Voyants de façade facultatifs
+
+Couper l’alimentation avant câblage. Pour chaque LED ordinaire, relier la broche indiquée à une résistance individuelle de 330 Ω ou 470 Ω, puis à l’anode (+). Relier la cathode (−) à GND. Les résistances sont distinctes et la masse est commune. Les deux sketches fonctionnent aussi sans ces LED.
+
+| LED | XIAO ESP32-S3 | TTGO T-Display | Indication |
+|---|---|---|---|
+| Verte | 3V3 | 3V3 | Présence du 3,3 V, indépendamment du programme |
+| Bleue | D0 / GPIO 1 | GPIO 25 | Éteinte si le Wi-Fi a échoué, clignote en attente, fixe dès qu’un appareil est connecté |
+| Jaune | D1 / GPIO 2 | GPIO 26 | ArtDmx reçu depuis moins d’une seconde, cinq impulsions en 500 ms à la première trame ou lors de changements |
+| Rouge | D3 / GPIO 4 | GPIO 33 | Éteinte en fonctionnement normal, clignotement lent pour échec Wi-Fi ou UDP, rapide pour échec de démarrage DMX ou erreur UART dans les trois dernières secondes |
+
+Au démarrage, la rouge reste allumée pendant l’initialisation puis la bleue et la jaune sont testées successivement pendant 250 ms chacune. La rouge donne priorité aux erreurs DMX. Aucun voyant ne confirme la réception par les projecteurs. La LED intégrée du XIAO et l’écran du TTGO gardent leur fonctionnement. Aucun micro nécessaire.
+
 ## Statut du boîtier sur XIAO et TTGO
 
 Les compteurs indiquent les appareils et spots configurés dans ce navigateur, les 512 canaux disponibles et la durée depuis le démarrage. Les compteurs restent visibles dans les trois onglets. **Projecteurs** regroupe la visualisation et la synchronisation des profils. Deux PAR individuels RGB ou RGBW tiennent côte à côte dès 340 pixels de largeur disponible. Les barres de plusieurs spots occupent toute la ligne en dessous de 720 pixels. Un appareil seul garde toute la largeur. Toucher le titre d’un appareil pour replier ou ouvrir sa scène et son tableau RGB ou RGBW. Le bouton moins juste avant le chevron retire le profil local, même quand la carte est repliée. La vignette reprend la couleur du premier spot. Dans **Système**, vérifier le plan enregistré sur le boîtier, le Wi-Fi et les diagnostics Art-Net et DMX. Le nombre de clients Wi-Fi est indépendant du nombre de projecteurs.
@@ -33,7 +46,7 @@ Le boîtier échantillonne les valeurs DMX retenues une fois par seconde, même 
 
 Le boîtier conserve en RAM trois historiques circulaires (moins de 32 Kio au total) de 60 secondes, 60 minutes et 288 blocs de cinq minutes, bloc en cours compris. La vue quotidienne couvre donc entre 23 h 55 et 24 h à régime établi. Aucune écriture de statistiques en flash. Les tablettes partagent les mêmes mesures via GET /api/stats?period=60 (ou 3600, 86400). Les trames et erreurs sont calculées par différence entre relevés consécutifs. Fermer ou recharger la page ne réinitialise rien. Un redémarrage ou un changement du plan enregistré efface les statistiques. L’’aperçu HTML sans carte conserve uniquement une simulation locale.
 
-## XIAO ESP32-S3 · version 1.14.0
+## XIAO ESP32-S3 · version 1.15.0
 
 Dans le statut du boîtier, ouvrir **Appareils Wi-Fi connectés** pour voir les IP connues, le signal en dBm et les barres de réception. La liste se rafraîchit chaque seconde. **Priorité** indique la source qui pilote les lumières, **Art-Net** une autre source récente et **Wi-Fi** les autres appareils. **Tout retirer** puis **Confirmer le retrait** efface les profils de ce navigateur et le plan du XIAO sans modifier la sortie DMX ni le réseau.
 
@@ -41,7 +54,7 @@ Dans le statut du boîtier, ouvrir **Appareils Wi-Fi connectés** pour voir les 
 - Sortie DMX512 sur D6 (GPIO 43) vers DI du MAX485, 40 trames/s ciblées. Validation électrique sur projecteurs à réaliser.
 - [Aperçu HTML](sketch_dec21c-esp32s3/Apercu-DMX.html) à ouvrir localement pour voir une simulation.
 
-## LilyGo TTGO T-Display V1.1 · version 1.17.0
+## LilyGo TTGO T-Display V1.1 · version 1.18.0
 
 - Sketch autonome dans TTGO_T_Display. Suivre les étapes Wi-Fi ci-dessus dans ce dossier. Le réseau utilise le même nom que le XIAO. Pour utiliser les deux boîtiers ensemble, donner un SSID distinct à chacun.
 - Choisir **LilyGo T-Display** (ESP32 classique, écran ST7789 135 × 240, hors S3) avec Espressif 3.3.12. Installer Adafruit ST7735 and ST7789 Library 1.12.0, Adafruit GFX Library 2.0.1 et Adafruit BusIO 1.17.4.
@@ -66,6 +79,10 @@ Format minimal pour un spot : `{"universe":0,"spots":[{"r":2,"g":3,"b":4,"dimmer
 
 - [Avant alignement](https://github.com/Kringer/MusicManuLumiereDMXESP/tree/archive/avant-alignement-7a76db7) — ESP8266 B 1.1.0, XIAO 1.7.0, TTGO 1.10.0.
 - Les archives Git excluent les mots de passe. Conserver une copie privée de wifi_local.h pour chaque carte.
+
+### 1.18.0 TTGO et 1.15.0 XIAO
+
+Ajout des voyants de façade Wi-Fi, activité Art-Net et diagnostic avec test au démarrage.
 
 ### 1.17.0 TTGO et 1.14.0 XIAO
 

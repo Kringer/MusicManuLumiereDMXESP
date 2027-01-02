@@ -22,7 +22,7 @@ const char* ssid = "Poultries-DMX";
 
 const char* nodeName = "Poultries-DMX-01";
 const char* nodeLongName = "The Poultries - Wireless DMX Controller";
-const char* firmwareVersion = "1.14.0";
+const char* firmwareVersion = "1.15.0";
 constexpr uint8_t STATUS_LED_PIN = 21;
 
 const uint16_t ARTNET_PORT = 6454;
@@ -174,6 +174,53 @@ void setLed(bool enabled)
     digitalWrite(STATUS_LED_PIN, enabled ? LOW : HIGH);
 }
 
+// Voyants externes actifs a HIGH, chacun avec sa propre resistance vers GND.
+constexpr uint8_t PANEL_WIFI = D0, PANEL_DATA = D1, PANEL_ERROR = D3;
+
+void beginPanel()
+{
+    pinMode(PANEL_ERROR, OUTPUT);
+    digitalWrite(PANEL_ERROR, HIGH);
+    pinMode(PANEL_WIFI, OUTPUT);
+    pinMode(PANEL_DATA, OUTPUT);
+    digitalWrite(PANEL_WIFI, LOW);
+    digitalWrite(PANEL_DATA, LOW);
+}
+
+void updatePanel(uint32_t now, bool connected)
+{
+    // La rouge est deja allumee depuis setup. Tester les deux autres sans delay.
+    static uint32_t first = now;
+    static bool testing = true;
+    static uint32_t previousErrors = 0, lastFault = 0;
+    static bool recentFault = false;
+    const uint32_t errors = txErrors.load();
+    if (errors != previousErrors) {
+        previousErrors = errors;
+        recentFault = true;
+        lastFault = now;
+    }
+    if (now - lastFault >= 3000) recentFault = false;
+
+    const uint32_t elapsed = now - first;
+    if (testing && elapsed < 500) {
+        digitalWrite(PANEL_ERROR, LOW);
+        digitalWrite(PANEL_WIFI, elapsed < 250);
+        digitalWrite(PANEL_DATA, elapsed >= 250);
+        return;
+    }
+    testing = false;
+    const bool slow = (now / 500) % 2 == 0;
+    const bool fast = (now / 100) % 2 == 0;
+    const bool txFault = !txStarted || recentFault;
+    const bool networkFault = !wifiStarted || !udpStarted;
+    const bool active = packetCount && now - lastPacketTime < 1000;
+    const bool pulse = ((now - flashStart) / FLASH_STEP_MS) % 2 != 0;
+    digitalWrite(PANEL_WIFI, wifiStarted && (connected || slow));
+    digitalWrite(PANEL_DATA, active && (!flashing || pulse));
+    digitalWrite(PANEL_ERROR, txFault ? fast : (networkFault && slow));
+}
+
 void updateLed()
 {
     unsigned long now = millis();
@@ -185,6 +232,7 @@ void updateLed()
     if (elapsed >= FLASH_DURATION_MS)
         flashing = false;
 
+    updatePanel(now, clientConnected);
     unsigned long interval;
 
     if (!wifiStarted || !udpStarted)
@@ -1242,7 +1290,7 @@ void sendArtPollReply(IPAddress destination)
 
     // Version du firmware
     reply[16] = 0x01;
-    reply[17] = 0x0E;
+    reply[17] = 0x0F;
 
     // NetSwitch et SubSwitch
     reply[18] = (ARTNET_UNIVERSE >> 8) & 0x7F;
@@ -1664,6 +1712,7 @@ void processArtNet()
 
 void setup()
 {
+    beginPanel();
     Serial.begin(115200);
     serialReady = bool(Serial);
     txStarted = startDmx();
